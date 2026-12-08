@@ -293,7 +293,7 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
                  "turnos_nuevos": 0, "turnos_existentes": 0, "detalle": [],
                  "avisos": list(agenda.get("avisos") or [])}
     for t in agenda.get("turnos") or []:
-        item = {"hora": t["hora"], "paciente": t["nombre"], "tipo": t["tipo"],
+        item = {"hora": t["hora"], "paciente": t["nombre"], "tipo": t["tipo"], "motivo": t.get("motivo", ""),
                 "obra_social": t.get("obra_social", ""), "telefono": t.get("telefono", "")}
         candidatos = buscar(t["nombre"])
         if len(candidatos) > 1:

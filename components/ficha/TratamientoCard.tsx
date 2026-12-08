@@ -1,0 +1,115 @@
+import React, { useEffect, useState } from 'react';
+
+/**
+ * Tratamiento del paciente: sesiones numeradas (la evaluación es la 1; en
+ * general son 8), con asistencia. Faltas y cancelaciones no consumen número.
+ * Si el paciente ya venía de antes de la app, se fija el número real de una
+ * sesión y las demás se recalculan.
+ */
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
+
+const COLOR: Record<string, string> = {
+  'asistió': 'bg-emerald-500 text-white', 'faltó': 'bg-red-500 text-white', 'canceló': 'bg-gray-400 text-white',
+  'sin confirmar': 'bg-amber-400 text-white', 'próxima': 'bg-white dark:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-white/20',
+};
+
+export default function TratamientoCard({ pacienteId }: { pacienteId: string }) {
+  const [tr, setTr] = useState<any | null>(null);
+  const [error, setError] = useState('');
+  const [fijar, setFijar] = useState<{ turno_id: string; numero: string } | null>(null);
+
+  const cargar = () => fetch(`${BACKEND_URL}/api/tratamiento/${pacienteId}`)
+    .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.detail || `Error ${r.status}`); setTr(j); setError(''); })
+    .catch(e => setError(e.message));
+  useEffect(() => { cargar(); }, [pacienteId]); // eslint-disable-line
+
+  const ajustar = async (cuerpo: any) => {
+    const r = await fetch(`${BACKEND_URL}/api/tratamiento/${pacienteId}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.detail || 'No se pudo guardar');
+    setTr(j); setFijar(null);
+  };
+  const marcar = async (turnoId: string, estado: string) => {
+    const fd = new FormData();
+    fd.append('estado', estado);
+    const r = await fetch(`${BACKEND_URL}/api/turnos/${turnoId}`, { method: 'PUT', body: fd });
+    if (!r.ok) alert('No se pudo marcar el turno.');
+    cargar();
+  };
+
+  if (error) return <p className="text-xs text-red-500">Tratamiento: {error}</p>;
+  if (!tr) return null;
+  const a = tr.actual, plan = a.plan;
+  const sesiones = tr.sesiones as any[];
+  const ultimoCiclo = sesiones.length ? sesiones[sesiones.length - 1].ciclo : 0;
+  const delCiclo = sesiones.filter(s => s.ciclo === ultimoCiclo);
+  const relativo = !a.conocido;
+
+  return (
+    <div className="bg-white/80 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/10 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          Tratamiento {relativo ? '(sesiones registradas)' : `· sesión ${a.ultima_numero || 0} de ${plan}`}
+        </h3>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          {a.asistidas} asistidas · {a.faltas} faltas · {a.canceladas} canceladas
+          {a.sin_confirmar ? <span className="text-amber-600"> · {a.sin_confirmar} sin confirmar</span> : null}
+          {a.restantes !== null && a.restantes !== undefined ? ` · quedan ${a.restantes}` : ''}
+        </p>
+      </div>
+      {sesiones.length === 0 ? <p className="text-xs text-slate-500">Sin turnos clínicos registrados.</p> : (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {delCiclo.map((s: any) => (
+              <div key={s.turno_id} className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${COLOR[s.condicion] || ''}`}
+                title={`${new Date(s.fecha_hora).toLocaleString('es-AR')} · ${s.tipo} · ${s.condicion}`}>
+                {s.numero ? (relativo ? `${s.numero}ª reg.` : `${s.numero}/${plan}`) : (s.condicion === 'faltó' ? 'Faltó' : 'Canc.')}
+                <span className="opacity-80 ml-1">{new Date(s.fecha_hora).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })}</span>
+                {s.condicion === 'sin confirmar' && (
+                  <span className="ml-1 inline-flex gap-0.5">
+                    <button onClick={() => marcar(s.turno_id, 'completado')} title="Vino" className="px-1 rounded bg-white/30">✓</button>
+                    <button onClick={() => marcar(s.turno_id, 'no_asistio')} title="Faltó" className="px-1 rounded bg-white/30">✗</button>
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 mt-3 text-[11px] text-slate-500">
+            {relativo && !fijar && (
+              <button onClick={() => setFijar({ turno_id: delCiclo.filter((s: any) => s.numero).slice(-1)[0]?.turno_id || '', numero: '' })}
+                className="px-2 py-1 rounded-lg bg-amber-500 text-white font-bold">
+                Venía de antes: indicar por qué sesión va
+              </button>
+            )}
+            {fijar && (
+              <span className="flex items-center gap-1">
+                La sesión del
+                <select value={fijar.turno_id} onChange={e => setFijar({ ...fijar, turno_id: e.target.value })}
+                  className="px-1 py-0.5 rounded border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800">
+                  {delCiclo.filter((s: any) => s.numero).map((s: any) => (
+                    <option key={s.turno_id} value={s.turno_id}>{new Date(s.fecha_hora).toLocaleDateString('es-AR')}</option>))}
+                </select>
+                fue la número
+                <input type="number" min={1} value={fijar.numero} onChange={e => setFijar({ ...fijar, numero: e.target.value })}
+                  className="w-14 px-1 py-0.5 rounded border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800" />
+                <button disabled={!fijar.numero} onClick={() => ajustar({ turno_id: fijar.turno_id, numero: Number(fijar.numero) })}
+                  className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold disabled:opacity-40">Guardar</button>
+                <button onClick={() => setFijar(null)}>Cancelar</button>
+              </span>
+            )}
+            <span className="flex items-center gap-1">
+              Plan:
+              <select value={plan} onChange={e => ajustar({ plan: Number(e.target.value) })}
+                className="px-1 py-0.5 rounded border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800">
+                {[4, 6, 8, 10, 12, 16, 20].concat([plan]).filter((v, i, xs) => xs.indexOf(v) === i).sort((x, y) => x - y)
+                  .map(n => <option key={n} value={n}>{n} sesiones</option>)}
+              </select>
+            </span>
+            <span>La evaluación es la sesión 1; faltas y cancelaciones no cuentan.</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

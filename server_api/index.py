@@ -399,6 +399,10 @@ from orientacion_clinica import router as orientacion_clinica_router
 app.include_router(orientacion_clinica_router)
 from voz_guia import router as voz_guia_router
 app.include_router(voz_guia_router)
+from tratamiento import router as tratamiento_router
+app.include_router(tratamiento_router)
+from canto import router as canto_router
+app.include_router(canto_router)
 try:
     from companion import router as companion_router, start_companion_worker
     app.include_router(companion_router)

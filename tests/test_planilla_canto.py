@@ -153,3 +153,18 @@ def test_no_toca_clases_que_no_vienen_de_la_planilla():
     r = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
     assert base.t["turnos"][0]["fecha_hora"] == "2026-11-25T11:00:00-03:00"
     assert base.t["turnos"][0]["estado"] == "programado" and r["clases_canceladas"] == 0
+
+
+def test_nombre_completado_en_la_planilla_es_el_mismo_alumno_y_no_pisa_su_repertorio():
+    # «Marta» (miércoles 17 h) pasa a figurar como «Marta Mandarano»: no se duplica.
+    base = _Base(pacientes=[{"id": "p-marta", "nombre_completo": "Marta", "tipo_atencion": "canto",
+                             "origen": "planilla_canto",
+                             "datos_canto": {"horario": "Miercoles 17:00",
+                                             "repertorio": [{"id": "r1", "titulo": "Zamba para olvidar"}]}}])
+    filas = FILAS[:3] + [["MIÉRCOLES", "17 HS", "Marta Mandarano", "60", "", "", "", "", ""]] + FILAS[4:]
+    r = importar_planilla(parsear_planilla(filas, hoy=HOY), sb=base, hoy=HOY)
+    martas = [p for p in base.t["pacientes"] if "Marta" in p["nombre_completo"]]
+    assert len(martas) == 1 and martas[0]["nombre_completo"] == "Marta Mandarano"
+    assert martas[0]["datos_canto"]["repertorio"][0]["titulo"] == "Zamba para olvidar"
+    assert martas[0]["datos_canto"]["edad"] == "60"
+    assert any("ahora figura como Marta Mandarano" in c for c in r["cambios"])

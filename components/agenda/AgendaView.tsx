@@ -9,7 +9,7 @@ import TargetPacienteCard from './TargetPacienteCard';
 import NuevoTurnoModal from './NuevoTurnoModal';
 import ImportarAgendaFonoar from './ImportarAgendaFonoar';
 import ImportarPlanillaCanto from './ImportarPlanillaCanto';
-import { FiltroCentro, diaLocal, esCanto, esVirtual, pasaFiltroCentro, rangoVista } from './filtrosAgenda';
+import { FiltroCentro, diaLocal, esVirtual, pasaFiltroCentro, rangoVista } from './filtrosAgenda';
 import ZoomTeleconsulta from '../ZoomTeleconsulta';
 import { useAuth } from '../AuthContext';
 
@@ -77,6 +77,7 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
         fecha_desde: `${rango.desde}T00:00:00-03:00`,
         fecha_hasta: `${rango.hasta}T23:59:59-03:00`,
         limit: '500',
+        con_sesion: 'true',
       });
       const r = await fetch(`${BACKEND_URL}/api/turnos?${q}`);
       if (r.ok) {
@@ -151,8 +152,8 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
   }, [turnosDelRango, filtroModalidad, filtroCentro]);
 
   const conteoCentro = useMemo(() => {
-    const c: Record<string, number> = { TODOS: turnosDelRango.length };
-    for (const f of ['fonoar_la_plata', 'due_brandsen', 'virtual', 'CANTO'] as FiltroCentro[]) {
+    const c: Record<string, number> = {};
+    for (const f of ['TODOS', 'fonoar_la_plata', 'due_brandsen', 'virtual', 'CANTO'] as FiltroCentro[]) {
       c[f] = turnosDelRango.filter(t => pasaFiltroCentro(t, f)).length;
     }
     return c;
@@ -346,17 +347,25 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
       {/* Filtro por centro y alumnos de canto */}
       <div className="flex flex-wrap gap-2">
         {([
-          ['TODOS', 'Todos'], ['fonoar_la_plata', 'Fonoar La Plata'], ['due_brandsen', 'DUE Brandsen'],
-          ['virtual', 'Virtual'], ['CANTO', 'Alumnos de canto'],
+          ['TODOS', '🩺 Pacientes'], ['fonoar_la_plata', 'Fonoar La Plata'], ['due_brandsen', 'DUE Brandsen'],
+          ['virtual', 'Virtual'], ['CANTO', '🎤 Alumnos de canto'],
         ] as [FiltroCentro, string][]).map(([id, label]) => (
-          <button key={id} onClick={() => setFiltroCentro(id)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-              filtroCentro === id
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : 'bg-white/80 dark:bg-white/5 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10 hover:border-indigo-400'}`}>
-            {label} <span className="opacity-70">({conteoCentro[id] || 0})</span>
-          </button>
+          <React.Fragment key={id}>
+            {id === 'CANTO' && <span className="self-center mx-1 h-5 w-px bg-gray-300 dark:bg-white/15" />}
+            <button onClick={() => setFiltroCentro(id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                filtroCentro === id
+                  ? (id === 'CANTO' ? 'bg-pink-600 text-white border-pink-600' : 'bg-indigo-600 text-white border-indigo-600')
+                  : 'bg-white/80 dark:bg-white/5 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10 hover:border-indigo-400'}`}>
+              {label} <span className="opacity-70">({conteoCentro[id] || 0})</span>
+            </button>
+          </React.Fragment>
         ))}
+        {filtroCentro !== 'CANTO' && (conteoCentro.CANTO || 0) > 0 && (
+          <span className="self-center text-[11px] text-gray-500 dark:text-gray-400">
+            Las clases de canto no se mezclan con los pacientes: están en su filtro y en la sección Canto.
+          </span>
+        )}
       </div>
 
       {/* Main Agenda Grid / List */}
@@ -385,8 +394,7 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
           <div key={dia} className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 capitalize">
               {new Date(`${dia}T12:00:00-03:00`).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' })}
-              {' '}· {delDia.length} turno{delDia.length === 1 ? '' : 's'}
-              {delDia.some(esCanto) ? ` · ${delDia.filter(esCanto).length} de canto` : ''}
+              {' '}· {delDia.length} {filtroCentro === 'CANTO' ? `clase${delDia.length === 1 ? '' : 's'}` : `paciente${delDia.length === 1 ? '' : 's'}`}
             </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {delDia.map(turno => (

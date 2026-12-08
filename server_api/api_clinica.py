@@ -1337,9 +1337,23 @@ async def listar_turnos(
     modalidad: str = Query(None),
     paciente_id: str = Query(None),
     limit: int = Query(200),
+    con_sesion: bool = Query(False),
 ):
     if not supabase:
         return JSONResponse(content=[])
+    if con_sesion:  # agenda: número de sesión del tratamiento en cada turno clínico
+        filas = await listar_turnos(fecha_desde, fecha_hasta, estado, modalidad, paciente_id, limit, False)
+        datos = json.loads(filas.body)
+        try:
+            from tratamiento import es_canto, etiqueta, sesiones_por_turno
+            ses = sesiones_por_turno([t.get("paciente_id") for t in datos if not es_canto(t)], supabase)
+            for t in datos:
+                s = None if es_canto(t) else ses.get(t.get("id"))
+                t["sesion"] = etiqueta(s, s.get("plan") or 8) if s else ""
+                t["atencion"] = "canto" if es_canto(t) else "clinica"
+        except Exception as e:
+            print(f"[api_clinica] sin número de sesión: {e}")
+        return JSONResponse(content=datos)
     # Una fecha sola es el día argentino completo (sin zona, Postgres la toma como UTC).
     if fecha_desde and len(fecha_desde) == 10:
         fecha_desde += "T00:00:00-03:00"
@@ -1363,9 +1377,9 @@ async def listar_turnos(
         # Join con centro y obra social (agenda filtrada por centro); si la
         # base aún no tiene esas columnas (migración de centros), sin ellas.
         try:
-            result = _armar("nombre_completo, dni, telefono, email, centro, obra_social").execute()
+            result = _armar("nombre_completo, dni, telefono, email, centro, obra_social, tipo_atencion").execute()
         except Exception as e_centro:
-            if "centro" not in str(e_centro) and "obra_social" not in str(e_centro):
+            if not any(c in str(e_centro) for c in ("centro", "obra_social", "tipo_atencion")):
                 raise
             result = _armar("nombre_completo, dni, telefono, email").execute()
         return JSONResponse(content=result.data or [])
@@ -1550,14 +1564,25 @@ async def dashboard():
         hoy = ahora_ar.strftime("%Y-%m-%d")
         mes_inicio = ahora_ar.replace(day=1).strftime("%Y-%m-%d")
 
-        pacientes = supabase.table("pacientes").select("id", count="exact").eq("activo", True).execute()
-        turnos_hoy = supabase.table("turnos").select("id", count="exact").gte("fecha_hora", hoy + "T00:00:00-03:00").lte("fecha_hora", hoy + "T23:59:59-03:00").execute()
+        # Pacientes clínicos y alumnos de canto se cuentan por separado.
+        try:
+            filas = supabase.table("pacientes").select("id, activo, tipo_atencion").limit(10000).execute().data or []
+        except Exception:
+            filas = supabase.table("pacientes").select("id, activo").limit(10000).execute().data or []
+        activos = [p for p in filas if p.get("activo") is not False]
+        alumnos = sum(1 for p in activos if (p.get("tipo_atencion") or "") == "canto")
+        from tratamiento import es_canto
+        de_hoy = supabase.table("turnos").select("id, estado, motivo, notas, pacientes(tipo_atencion)") \
+            .gte("fecha_hora", hoy + "T00:00:00-03:00").lte("fecha_hora", hoy + "T23:59:59-03:00").execute().data or []
+        de_hoy = [t for t in de_hoy if t.get("estado") != "cancelado"]
         evaluaciones = supabase.table("evaluaciones_clinicas").select("id", count="exact").gte("fecha", mes_inicio).execute()
         analisis = supabase.table("analisis_acusticos").select("id", count="exact").gte("fecha", mes_inicio).execute()
 
         return JSONResponse(content={
-            "total_pacientes": pacientes.count or 0,
-            "turnos_hoy": turnos_hoy.count or 0,
+            "total_pacientes": len(activos) - alumnos,
+            "alumnos_canto": alumnos,
+            "turnos_hoy": sum(1 for t in de_hoy if not es_canto(t)),
+            "clases_canto_hoy": sum(1 for t in de_hoy if es_canto(t)),
             "evaluaciones_mes": evaluaciones.count or 0,
             "analisis_mes": analisis.count or 0,
         })

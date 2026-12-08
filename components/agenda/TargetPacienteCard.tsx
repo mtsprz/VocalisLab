@@ -1,6 +1,6 @@
 import React from 'react';
 import { nombreCentro } from '../centros';
-import { centroTurno, esCanto } from './filtrosAgenda';
+import { centroTurno, esCanto, sinConfirmar } from './filtrosAgenda';
 import { User, Mic, BarChart3, Activity, FileText, Phone, Mail, ExternalLink, Calendar, Video, Clock } from 'lucide-react';
 
 interface PacienteData {
@@ -27,6 +27,7 @@ interface TurnoData {
   zoom_password?: string;
   zoom_join_url?: string;
   estado?: string;
+  sesion?: string;
 }
 
 interface Props {
@@ -55,6 +56,11 @@ export default function TargetPacienteCard({
   const esVirtual = turno.modalidad?.toUpperCase() === 'VIRTUAL' || Boolean(turno.meet_link);
   const centro = nombreCentro(centroTurno(turno));
   const canto = esCanto(turno);
+  const pendiente = sinConfirmar(turno);
+  // Las notas de importación (origen, obra social, texto original) no son notas clínicas.
+  const notasVisibles = (turno.notas || '')
+    .split('\n').filter(l => l.trim() && !/^Importado de la (agenda de Fonoar|planilla de alumnos)/.test(l.trim()))
+    .join('\n');
 
   const fechaObj = new Date(turno.fecha_hora);
   const horaStr = fechaObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
@@ -88,7 +94,13 @@ export default function TargetPacienteCard({
               </span>
               {canto && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider bg-pink-100 text-pink-800 dark:bg-pink-950/50 dark:text-pink-300 border border-pink-300 dark:border-pink-800">
-                  Canto
+                  Clase de canto
+                </span>
+              )}
+              {!canto && turno.sesion && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
+                  title="Número de sesión del tratamiento (la evaluación es la 1; faltas y cancelaciones no cuentan)">
+                  {turno.sesion}
                 </span>
               )}
             </div>
@@ -189,14 +201,38 @@ export default function TargetPacienteCard({
         </div>
       )}
 
-      {turno.notas && (
-        <p className="mt-2 text-xs text-gray-600 dark:text-gray-400 italic bg-gray-50 dark:bg-white/[0.02] p-2 rounded-lg">
-          "{turno.notas}"
+      {notasVisibles && (
+        <p className="mt-2 text-xs text-gray-600 dark:text-gray-400 italic bg-gray-50 dark:bg-white/[0.02] p-2 rounded-lg whitespace-pre-line">
+          {notasVisibles}
         </p>
+      )}
+
+      {/* El turno ya terminó: dejar sentado si vino (cuenta para el número de sesión). */}
+      {pendiente && onActualizarEstado && (
+        <div className="mt-2 p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex-1 min-w-[8rem]">
+            ¿{canto ? 'Vino a la clase' : 'Vino a la sesión'}?
+          </span>
+          <button onClick={() => onActualizarEstado(turno.id, 'completado')}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">✅ Vino</button>
+          <button onClick={() => onActualizarEstado(turno.id, 'no_asistio')}
+            className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold">❌ Faltó</button>
+          <button onClick={() => onActualizarEstado(turno.id, 'cancelado')}
+            className="px-2.5 py-1 rounded-lg bg-gray-500 hover:bg-gray-400 text-white text-[11px] font-bold">🚫 Canceló</button>
+        </div>
       )}
 
       {/* Clinical Action Buttons: Anamnesis, Escalas, Praat, Cuadernillo */}
       <div className="mt-3 pt-3 border-t border-gray-100 dark:border-white/5 flex flex-wrap items-center justify-between gap-2">
+        {canto ? (
+          <button
+            onClick={() => handleAction('canto')}
+            className="px-2.5 py-1 rounded-lg bg-pink-50 dark:bg-pink-950/40 hover:bg-pink-100 text-pink-700 dark:text-pink-300 text-xs font-semibold flex items-center gap-1 border border-pink-200 dark:border-pink-800/40 transition-colors"
+            title="Abrir el alumno en la sección Canto (repertorio, rutina, bitácora)"
+          >
+            <Mic size={12} /> Abrir en Canto
+          </button>
+        ) : (
         <div className="flex items-center gap-1">
           <button
             onClick={() => handleAction('anamnesis')}
@@ -227,6 +263,7 @@ export default function TargetPacienteCard({
             <FileText size={12} /> Cuadernillo
           </button>
         </div>
+        )}
 
         {/* State select & delete */}
         <div className="flex items-center gap-2">

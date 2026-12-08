@@ -3,6 +3,7 @@ import { ClipboardList, Loader2, Image as ImageIcon, Film, Columns2, Eye, EyeOff
 import { nombreCentro } from '../centros';
 import PanelPractica from '../practica/PanelPractica';
 import OrientacionClinica from './OrientacionClinica';
+import TratamientoCard from './TratamientoCard';
 import { fechaCorta, fechaHora, edad as edadDe } from '../../utils/fechas';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
@@ -105,6 +106,8 @@ export default function FichaIntegralModule({ pacienteId }: Props) {
           {' · '}{evals.length} evaluaciones · {acus.length} análisis acústicos · {visuales.length} imágenes/videos
         </p>
       </div>
+
+      {p.tipo_atencion !== 'canto' && <TratamientoCard pacienteId={pacienteId} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Tarjeta titulo="Cuadro clínico">

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Users, Calendar, FileText, Activity, Clock, AlertCircle, Sparkles, ExternalLink } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import AsistenteCard from './AsistenteCard';
+import { esCanto } from './agenda/filtrosAgenda';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -12,7 +13,7 @@ interface DashboardProps {
 
 export default function DashboardModule({ onNavigate, onSelectPaciente }: DashboardProps) {
   const { user } = useAuth();
-  const [stats, setStats] = useState({ total_pacientes: 0, turnos_hoy: 0, evaluaciones_mes: 0, analisis_mes: 0 });
+  const [stats, setStats] = useState({ total_pacientes: 0, turnos_hoy: 0, evaluaciones_mes: 0, analisis_mes: 0, alumnos_canto: 0, clases_canto_hoy: 0 });
   const [turnos, setTurnos] = useState<any[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,7 +31,7 @@ export default function DashboardModule({ onNavigate, onSelectPaciente }: Dashbo
     try {
       // Hoy en hora de Argentina (antes en UTC: a la noche mostraba los de mañana).
       const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
-      const q = new URLSearchParams({ fecha_desde: `${hoy}T00:00:00-03:00`, fecha_hasta: `${hoy}T23:59:59-03:00` });
+      const q = new URLSearchParams({ fecha_desde: `${hoy}T00:00:00-03:00`, fecha_hasta: `${hoy}T23:59:59-03:00`, con_sesion: 'true' });
       const r = await fetch(`${BACKEND_URL}/api/turnos?${q}`);
       if (r.ok) setTurnos(await r.json());
     } catch {}
@@ -50,7 +51,7 @@ export default function DashboardModule({ onNavigate, onSelectPaciente }: Dashbo
 
   const statCards = [
     { label: 'Pacientes Activos', value: stats.total_pacientes, icon: <Users size={22} />, color: 'bg-blue-500/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400', action: () => onNavigate('pacientes') },
-    { label: 'Turnos Hoy', value: stats.turnos_hoy, icon: <Calendar size={22} />, color: 'bg-green-500/10 text-green-600 dark:bg-green-500/20 dark:text-green-400', action: () => {} },
+    { label: `Pacientes hoy${stats.clases_canto_hoy ? ` · ${stats.clases_canto_hoy} clases de canto` : ''}`, value: stats.turnos_hoy, icon: <Calendar size={22} />, color: 'bg-green-500/10 text-green-600 dark:bg-green-500/20 dark:text-green-400', action: () => onNavigate('agenda') },
     { label: 'Evaluaciones (Mes)', value: stats.evaluaciones_mes, icon: <FileText size={22} />, color: 'bg-purple-500/10 text-purple-600 dark:bg-purple-500/20 dark:text-purple-400', action: () => onNavigate('escalas') },
     { label: 'Análisis (Mes)', value: stats.analisis_mes, icon: <Activity size={22} />, color: 'bg-orange-500/10 text-orange-600 dark:bg-orange-500/20 dark:text-orange-400', action: () => onNavigate('analisis') },
   ];
@@ -93,7 +94,7 @@ export default function DashboardModule({ onNavigate, onSelectPaciente }: Dashbo
           </div>
         ) : (
           <div className="space-y-2">
-            {turnos.map((t: any) => (
+            {[...turnos].sort((a: any, b: any) => Number(esCanto(a)) - Number(esCanto(b)) || a.fecha_hora.localeCompare(b.fecha_hora)).map((t: any) => (
               <div key={t.id} className="flex items-center gap-4 p-3 rounded-lg bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800/80">
                 <div className="text-sm font-mono text-gray-600 dark:text-gray-400 w-16">
                   {new Date(t.fecha_hora).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
@@ -102,7 +103,9 @@ export default function DashboardModule({ onNavigate, onSelectPaciente }: Dashbo
                   <p className="text-sm font-medium text-gray-800 dark:text-white">
                     {t.pacientes?.nombre_completo || 'Sin paciente'}
                   </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{t.tipo} — {t.duracion_min} min</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {esCanto(t) ? '🎤 Clase de canto' : t.tipo}{t.sesion ? ` · ${t.sesion}` : ''} — {t.duracion_min} min
+                  </p>
                 </div>
                 <span className={`text-xs px-2 py-1 rounded-full ${
                   t.estado === 'completado' ? 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-400' :

@@ -64,7 +64,7 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
   // Ficha de archivos (informes ORL, fotos y videos en Google Drive).
   const [archivosDe, setArchivosDe] = useState<Paciente | null>(null);
   // Pacientes de voz / alumnos de canto (tipo_atencion; la planilla de Fonoar marca 'canto').
-  const [filtroTipo, setFiltroTipo] = useState<'todos' | 'voz' | 'canto'>('todos');
+  const [filtroTipo, setFiltroTipo] = useState<'todos' | 'voz' | 'canto'>('voz');
   const [errorForm, setErrorForm] = useState('');
   const [guardando, setGuardando] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
@@ -152,16 +152,19 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
   return (
     <div className="max-w-5xl mx-auto w-full space-y-4">
       {/* Pacientes de voz / alumnos de canto */}
-      <div className="flex gap-2">
-        {([['todos', 'Todos'], ['voz', 'Pacientes de voz'], ['canto', 'Alumnos de canto']] as const).map(([id, label]) => (
+      {/* Solo pacientes clínicos: los alumnos de canto tienen su sección aparte. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {([['voz', 'Pacientes de voz'], ['canto', 'Alumnos de canto']] as const).map(([id, label]) => (
           <button key={id} onClick={() => setFiltroTipo(id)}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${filtroTipo === id
-              ? 'bg-indigo-600 text-white border-indigo-600'
+              ? (id === 'canto' ? 'bg-pink-600 text-white border-pink-600' : 'bg-indigo-600 text-white border-indigo-600')
               : 'bg-white dark:bg-white/5 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10'}`}>
-            {label} <span className="opacity-70">({id === 'todos' ? pacientes.length
-              : pacientes.filter(p => id === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto').length})</span>
+            {label} <span className="opacity-70">({pacientes.filter(p => id === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto').length})</span>
           </button>
         ))}
+        {filtroTipo === 'canto' && (
+          <span className="text-[11px] text-slate-500">Los alumnos no son pacientes: su repertorio, rutina y clases están en la sección «Canto (alumnos)».</span>
+        )}
       </div>
 
       {/* Header Search & Actions */}

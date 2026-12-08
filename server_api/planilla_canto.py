@@ -158,6 +158,10 @@ def clases_proximas(alumno: dict, hoy: date, semanas: int = SEMANAS) -> list:
 
 # ─── Importación ───────────────────────────────────────────────────────
 
+def _es_canto(p: dict) -> bool:
+    return (p.get("tipo_atencion") or "") == "canto" or (p.get("origen") or "") == "planilla_canto"
+
+
 def _hhmm(h) -> str:
     return f"{h[0]:02d}:{h[1]:02d}"
 
@@ -218,14 +222,32 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
         cand = ([por_dni[a["dni"]]] if a.get("dni") and a["dni"] in por_dni else
                 por_nombre.get(k) or [p for kk, ps in por_nombre.items() for p in ps
                                       if len(k) >= 2 and len(kk) >= 2 and (k <= kk or kk <= k)])
-        alumno = cand[0] if cand else None
         datos_canto = {"edad": a.get("edad"), "pagos": a.get("pagos") or {},
                        "horario": f"{list(DIAS)[a['dia_semana']].capitalize()} "
                                   f"{a['hora'][0]:02d}:{a['hora'][1]:02d}" if a.get("hora") else ""}
+        if not cand and k:
+            # Le completaron el nombre en la planilla («Marta» → «Marta Mandarano»):
+            # mismo alumno si comparte nombre y horario con uno de canto.
+            cand = [p for kk, ps in por_nombre.items() for p in ps
+                    if kk and (kk < k or k < kk) and _es_canto(p) and datos_canto["horario"]
+                    and (p.get("datos_canto") or {}).get("horario") == datos_canto["horario"]]
+            if len(cand) == 1:
+                res["cambios"].append(f"{cand[0].get('nombre_completo')}: ahora figura como {a['nombre']}")
+                if not simular:
+                    try:
+                        sb.table("pacientes").update({"nombre_completo": a["nombre"], "nombre": a["nombre"]}) \
+                            .eq("id", cand[0]["id"]).execute()
+                    except Exception as e:
+                        res["avisos"].append(f"{a['nombre']}: no se pudo actualizar el nombre ({str(e)[:80]}).")
+            else:
+                cand = []
+        alumno = cand[0] if cand else None
         item = {"alumno": a["nombre"], "horario": datos_canto["horario"], "pagos": a.get("pagos") or {}}
         if alumno:
             item["accion"] = "existente"
-            cambios = {"tipo_atencion": "canto", "datos_canto": datos_canto}
+            # Se mezcla: repertorio, rutina y notas de clase (sección Canto) no se pisan.
+            cambios = {"tipo_atencion": "canto",
+                       "datos_canto": {**(alumno.get("datos_canto") or {}), **datos_canto}}
             for campo, valor in (("telefono", a.get("celular")), ("email", a.get("email")), ("dni", a.get("dni"))):
                 if valor and not str(alumno.get(campo) or "").strip() or (campo == "dni" and valor and
                                                                           str(alumno.get("dni") or "").startswith("SD-")):

@@ -264,7 +264,8 @@ def test_comandos_rapidos(cliente, entorno, monkeypatch):
          "centro": "", "estado": "cancelado"}]})
     monkeypatch.setattr(A, "pensar", lambda *a, **k: pytest.fail("los comandos no usan el modelo"))
     cliente.post("/api/asistente/telegram", json=_update("/hoy", uid=40), headers=_h())
-    assert enviados[-1][1] == "Hoy (1 turno):\n• 09:30 Alvarez Yesica — tratamiento (Fonoar La Plata)"
+    assert enviados[-1][1] == ("Hoy:\n\n🩺 Pacientes (1):\n"
+                               "• 09:30 Alvarez Yesica — tratamiento (Fonoar La Plata)")
     cliente.post("/api/asistente/telegram", json=_update("/ayuda", uid=41), headers=_h())
     assert "/pendientes" in enviados[-1][1]
 
@@ -304,7 +305,7 @@ def test_adjunto_sin_texto_pregunta_y_queda_en_mano(cliente, entorno, monkeypatc
     upd = {"update_id": 50, "message": {"chat": {"id": 555}, "forward_date": 1,
                                         "voice": {"file_id": "V9", "mime_type": "audio/ogg"}}}
     cliente.post("/api/asistente/telegram", json=upd, headers=_h())
-    assert "¿De qué paciente es?" in enviados[-1][1] and "analizar la voz" in enviados[-1][1]
+    assert "¿De quién es?" in enviados[-1][1] and "seguimiento" in enviados[-1][1]
     assert A._ADJUNTOS["555"]["file_id"] == "V9" and A._ADJUNTOS["555"]["clase"] == "audio"
     # El mensaje siguiente lleva el contexto del adjunto al modelo.
     vistos = []
@@ -584,14 +585,14 @@ def test_texto_previa_resume_al_paciente(monkeypatch):
         "anamnesis": {"motivo": "disfonía", "diagnostico_orl": "nódulos"},
         "ultima_evaluacion": {"fecha": "2026-11-20", "vhi10_score": 18, "tme_o": 12, "indice_so": 1.1},
         "f0_conversacional": [{"mediana_hz": 210.0}, {"mediana_hz": 200.4}],
-        "turnos": {"pasados": 5}})
+        "tratamiento": {"asistidas": 3, "faltas": 1, "canceladas": 0, "restantes": 4, "plan": 8}})
     monkeypatch.setattr(A, "_ultima_evolucion", lambda pid, antes: "30/11: Trabajado SOVTE")
     monkeypatch.setattr(A, "h_practica_paciente", lambda pid: {"tiene_rutina": True,
                                                                "adherencia_14_dias": {"dias_con_practica": 9}})
     txt = A.texto_previa({"paciente_id": "p1", "paciente": "Juan", "cuando": "lunes 18:00", "tipo": "tratamiento",
                           "centro": "Fonoar La Plata"}, 25)
     assert txt.startswith("⏰ En 25 min: Juan — 18:00, tratamiento (Fonoar La Plata)")
-    for parte in ("nódulos", "VHI-10 18", "210 → 200 Hz", "Sesiones previas: 5", "Trabajado SOVTE", "9 de 14 días"):
+    for parte in ("nódulos", "VHI-10 18", "210 → 200 Hz", "3 asistidas, 1 faltas, 0 canceladas, quedan 4 de 8", "Trabajado SOVTE", "9 de 14 días"):
         assert parte in txt
 
 

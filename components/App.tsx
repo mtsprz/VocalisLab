@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard, Calendar, Users, FileText, Mic, BarChart3, Music,
   Stethoscope, Activity, ChevronRight, Menu, X, Sun, Moon, Sparkles, LogOut,
-  AudioWaveform, Video, ClipboardList, Dumbbell
+  AudioWaveform, Video, ClipboardList, Dumbbell, MicVocal
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import LoginScreen from './LoginScreen';
@@ -24,8 +24,9 @@ import CloudflareImageGenerator from './CloudflareImageGenerator';
 import SesionesVozModule from './SesionesVozModule';
 import GrabadorEmergencia from './GrabadorEmergencia';
 import PracticaModule from './practica/PracticaModule';
+import CantoModule from './canto/CantoModule';
 
-type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica';
+type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica' | 'canto';
 
 const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
@@ -43,6 +44,8 @@ const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = 
   { id: 'cuadernillo', label: 'Cuadernillo', icon: <FileText size={20} /> },
   { id: 'practica', label: 'Práctica en casa', icon: <Dumbbell size={20} /> },
   { id: 'imagenes', label: 'Generador Imagen', icon: <Sparkles size={20} /> },
+  // Canto va aparte de lo clínico: alumnos, clases y herramientas propias.
+  { id: 'canto', label: 'Canto (alumnos)', icon: <MicVocal size={20} /> },
 ];
 
 function AppInner() {
@@ -148,6 +151,8 @@ function AppInner() {
         return <PracticaModule pacienteId={selectedPacienteId || ''} origenInicial={origenPractica} />;
       case 'imagenes':
         return <CloudflareImageGenerator />;
+      case 'canto':
+        return <CantoModule alumnoInicial={selectedPacienteId} />;
       case 'videoconferencia':
         return videoconfTurno ? (
           <VideoconferenciaModule
@@ -187,8 +192,13 @@ function AppInner() {
           </div>
           <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
             {NAV_ITEMS.map((item) => (
+              <React.Fragment key={item.id}>
+              {item.id === 'canto' && (
+                <p className="pt-3 mt-2 px-3 border-t border-gray-100 dark:border-gray-800 text-[10px] font-bold uppercase tracking-widest text-pink-500">
+                  Clases de canto
+                </p>
+              )}
               <button
-                key={item.id}
                 onClick={() => { setOrigenPractica(undefined); setActiveModule(item.id); }}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
                   activeModule === item.id
@@ -202,6 +212,7 @@ function AppInner() {
                 {item.label}
                 {activeModule === item.id && <ChevronRight size={16} className="ml-auto text-indigo-400 dark:text-indigo-400" />}
               </button>
+              </React.Fragment>
             ))}
           </nav>
           <div className="p-3 border-t border-gray-100 dark:border-gray-800">

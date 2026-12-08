@@ -1,0 +1,205 @@
+"""Tratamiento clínico: número de sesión y asistencia.
+
+Fonoar marca en su mail EVAL (evaluación = primera sesión) y TTO
+(tratamiento = cualquier otra). Un tratamiento son, en general, 8 sesiones
+contando la evaluación. Acá se numeran las sesiones de cada paciente clínico
+a partir de sus turnos:
+
+- Una evaluación (o «primera vez») abre un tratamiento nuevo: es la sesión 1.
+- Cada turno siguiente que no sea falta ni cancelación es la sesión siguiente.
+- Faltas (no_asistio) y cancelaciones no consumen número: quedan contadas
+  aparte.
+- Si el paciente ya venía de antes (su primer turno registrado es un TTO),
+  el número real depende de cuántas sesiones tuvo antes de que la app lo
+  registrara: `previas` (lo carga Matías, «Yesica va por la 4ª»). Mientras no
+  se sepa, los números son relativos («3ª registrada»).
+
+Las clases de canto NO son sesiones clínicas: se excluyen siempre.
+
+`previas` y `plan` por paciente se guardan en asistente_config
+(clave "tratamientos": {paciente_id: {"previas": n, "plan": 8}}), así no hace
+falta migrar la base.
+"""
+from datetime import datetime
+
+from fechas import a_ar, ahora_ar
+
+PLAN_SESIONES = 8
+TIPOS_INICIO = ("evaluacion", "primera_vez")
+CONDICION = {"completado": "asistió", "no_asistio": "faltó", "cancelado": "canceló"}
+
+
+def es_canto(turno: dict, paciente: dict = None) -> bool:
+    """Clase de canto (no es una sesión clínica)."""
+    p = paciente or turno.get("pacientes") or {}
+    return ((p.get("tipo_atencion") or "") == "canto"
+            or (turno.get("motivo") or "").strip().lower() == "clase de canto"
+            or "planilla de alumnos de canto" in (turno.get("notas") or ""))
+
+
+def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: datetime = None) -> dict:
+    """Numera las sesiones clínicas de UN paciente.
+
+    turnos: [{id, fecha_hora, tipo, estado, ...}] en cualquier orden.
+    previas: sesiones que tuvo antes del primer turno registrado (None = no se sabe).
+    Devuelve {"sesiones": [...], "actual": {...resumen del último tratamiento}}.
+    """
+    ahora = ahora or ahora_ar()
+    orden = sorted((t for t in turnos if a_ar(t.get("fecha_hora"))), key=lambda t: a_ar(t["fecha_hora"]))
+    sesiones = []
+    numero = previas or 0
+    conocido = previas is not None
+    ciclo = 0
+    for t in orden:
+        dt = a_ar(t["fecha_hora"])
+        estado = t.get("estado") or "programado"
+        item = {"turno_id": t.get("id"), "fecha_hora": t["fecha_hora"], "tipo": t.get("tipo"),
+                "estado": estado, "numero": None, "ciclo": ciclo}
+        if estado in ("cancelado", "no_asistio"):
+            item["condicion"] = CONDICION[estado]
+        else:
+            if t.get("tipo") in TIPOS_INICIO:
+                ciclo += 1
+                numero, conocido = 1, True
+            else:
+                numero += 1
+            item["ciclo"] = ciclo
+            item["numero"] = numero
+            if estado == "completado":
+                item["condicion"] = "asistió"
+            elif dt < ahora:
+                item["condicion"] = "sin confirmar"
+            else:
+                item["condicion"] = "próxima"
+        item["conocido"] = conocido
+        sesiones.append(item)
+    # Resumen del tratamiento en curso (desde la última evaluación).
+    del_ciclo = [s for s in sesiones if s["ciclo"] == ciclo]
+    numeradas = [s for s in del_ciclo if s["numero"]]
+    hechas = [s for s in numeradas if a_ar(s["fecha_hora"]) < ahora]
+    actual = {
+        "plan": plan,
+        "conocido": bool(numeradas and numeradas[-1]["conocido"]) or (not numeradas and conocido),
+        "asistidas": sum(1 for s in del_ciclo if s["condicion"] == "asistió"),
+        "faltas": sum(1 for s in del_ciclo if s["condicion"] == "faltó"),
+        "canceladas": sum(1 for s in del_ciclo if s["condicion"] == "canceló"),
+        "sin_confirmar": sum(1 for s in del_ciclo if s["condicion"] == "sin confirmar"),
+        "proximas": sum(1 for s in del_ciclo if s["condicion"] == "próxima"),
+        "ultima_numero": hechas[-1]["numero"] if hechas else 0,
+        "maximo_agendado": numeradas[-1]["numero"] if numeradas else 0,
+        "empezo_con_evaluacion": bool(del_ciclo and any(s["tipo"] in TIPOS_INICIO and s["numero"] == 1
+                                                        for s in del_ciclo)),
+    }
+    actual["restantes"] = max(0, plan - actual["maximo_agendado"]) if actual["conocido"] else None
+    return {"sesiones": sesiones, "actual": actual}
+
+
+def etiqueta(sesion: dict, plan: int = PLAN_SESIONES) -> str:
+    """«sesión 3 de 8» / «3ª registrada» / «faltó»."""
+    if not sesion or not sesion.get("numero"):
+        return (sesion or {}).get("condicion") or ""
+    if sesion.get("conocido"):
+        extra = " (extra)" if sesion["numero"] > plan else ""
+        return f"sesión {sesion['numero']} de {plan}{extra}"
+    return f"{sesion['numero']}ª registrada"
+
+
+# ─── Acceso a datos ─────────────────────────────────────────────────────
+
+def _config():
+    from asistente import _CACHE_CONFIG, config_leer
+    _CACHE_CONFIG.pop("tratamientos", None)
+    return config_leer("tratamientos") or {}
+
+
+def datos_paciente(pid: str) -> dict:
+    return _config().get(pid) or {}
+
+
+def guardar_datos_paciente(pid: str, **cambios) -> dict:
+    from asistente import config_guardar
+    todo = _config()
+    actual = dict(todo.get(pid) or {})
+    actual.update({k: v for k, v in cambios.items() if v is not None})
+    todo[pid] = actual
+    config_guardar("tratamientos", todo)
+    return actual
+
+
+def _sb():
+    from api_clinica import supabase
+    return supabase
+
+
+def tratamiento_paciente(pid: str, sb=None, ahora: datetime = None) -> dict:
+    """Sesiones clínicas numeradas de un paciente (sin clases de canto)."""
+    sb = sb or _sb()
+    turnos = (sb.table("turnos").select("id, fecha_hora, tipo, estado, motivo, notas")
+              .eq("paciente_id", pid).order("fecha_hora").limit(500).execute().data or [])
+    clinicos = [t for t in turnos if not es_canto(t)]
+    conf = datos_paciente(pid)
+    plan = int(conf.get("plan") or PLAN_SESIONES)
+    res = numerar(clinicos, conf.get("previas"), plan, ahora)
+    res["previas"] = conf.get("previas")
+    return res
+
+
+def sesiones_por_turno(pids: list, sb=None, ahora: datetime = None) -> dict:
+    """{turno_id: sesion} para varios pacientes (agenda, repaso)."""
+    salida = {}
+    for pid in {p for p in pids if p}:
+        try:
+            tr = tratamiento_paciente(pid, sb, ahora)
+        except Exception:
+            continue
+        plan = tr["actual"]["plan"]
+        for s in tr["sesiones"]:
+            s["plan"] = plan
+            salida[s["turno_id"]] = s
+    return salida
+
+
+def fijar_numero(pid: str, turno_id: str, numero: int, sb=None) -> dict:
+    """«En el turno X el paciente va por la sesión N» → calcula `previas`."""
+    tr = numerar([t for t in (sb or _sb()).table("turnos").select("id, fecha_hora, tipo, estado, motivo, notas")
+                  .eq("paciente_id", pid).limit(500).execute().data or [] if not es_canto(t)], previas=0)
+    s = next((x for x in tr["sesiones"] if x["turno_id"] == turno_id), None)
+    if not s or not s.get("numero"):
+        raise ValueError("Ese turno no es una sesión válida (cancelada, falta o de canto).")
+    if s["ciclo"] > 0:
+        raise ValueError("Ese turno está después de una evaluación: su número ya se sabe.")
+    return guardar_datos_paciente(pid, previas=max(0, int(numero) - s["numero"]))
+
+
+# ─── Rutas ─────────────────────────────────────────────────────────────
+
+from fastapi import APIRouter, HTTPException, Request  # noqa: E402
+
+router = APIRouter()
+
+
+@router.get("/api/tratamiento/{pid}")
+async def ver_tratamiento(pid: str):
+    """Sesiones clínicas numeradas del paciente, con asistencia."""
+    return tratamiento_paciente(pid)
+
+
+@router.put("/api/tratamiento/{pid}")
+async def ajustar_tratamiento(pid: str, request: Request):
+    """{plan?: total de sesiones} y/o {turno_id, numero}: número real de una
+    sesión de un paciente que venía de antes de la app."""
+    body = await request.json() or {}
+    try:
+        if body.get("plan") is not None:
+            plan = int(body["plan"])
+            if not 1 <= plan <= 60:
+                raise ValueError("plan entre 1 y 60")
+            guardar_datos_paciente(pid, plan=plan)
+        if body.get("turno_id") and body.get("numero") is not None:
+            numero = int(body["numero"])
+            if not 1 <= numero <= 200:
+                raise ValueError("número de sesión inválido")
+            fijar_numero(pid, str(body["turno_id"]), numero)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return tratamiento_paciente(pid)

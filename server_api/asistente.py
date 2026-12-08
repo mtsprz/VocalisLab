@@ -236,12 +236,22 @@ def h_agenda(desde: str = "", hasta: str = "") -> dict:
         lambda campos: (_sb().table("turnos").select(campos)
                         .gte("fecha_hora", f"{d}T00:00:00-03:00").lte("fecha_hora", f"{h}T23:59:59-03:00")
                         .order("fecha_hora")),
-        base + "pacientes(nombre_completo, centro, obra_social)", base + "pacientes(nombre_completo)")
+        base + "pacientes(nombre_completo, centro, obra_social, tipo_atencion)", base + "pacientes(nombre_completo)")
+    from tratamiento import es_canto, etiqueta, sesiones_por_turno
+    try:
+        sesiones = sesiones_por_turno([t.get("paciente_id") for t in filas if not es_canto(t)], _sb())
+    except Exception:
+        sesiones = {}
     turnos = []
     for t in filas:
         p = t.get("pacientes") or {}
         cuando = _txt_fecha(t.get("fecha_hora"))
+        canto = es_canto(t)
+        ses = sesiones.get(t.get("id")) if not canto else None
         turnos.append({"turno_id": t.get("id"), "cuando": cuando, "paciente": p.get("nombre_completo"),
+                       "fecha_hora_iso": t.get("fecha_hora"),
+                       "atencion": "clase de canto (alumno, no es paciente)" if canto else "paciente clínico (voz)",
+                       "sesion": etiqueta(ses, (ses or {}).get("plan") or 8) if ses else "",
                        "paciente_id": t.get("paciente_id"),
                        "centro": NOMBRE_CENTRO.get(p.get("centro") or "", p.get("centro") or ""),
                        "obra_social": p.get("obra_social") or "",
@@ -249,7 +259,40 @@ def h_agenda(desde: str = "", hasta: str = "") -> dict:
                        "motivo": t.get("motivo"), "modalidad": t.get("modalidad"),
                        "duracion_min": t.get("duracion_min"),
                        "notas": (t.get("notas") or "")[:200]})
-    return {"desde": largo(d), "hasta": largo(h), "cantidad": len(turnos), "turnos": turnos}
+    activos = [t for t in turnos if t.get("estado") != "cancelado"]
+    out = {"desde": largo(d), "hasta": largo(h), "cantidad": len(turnos),
+           "pacientes_clinicos": sum(1 for t in activos if t.get("atencion", "paciente").startswith("paciente")),
+           "clases_de_canto": sum(1 for t in activos if t.get("atencion", "paciente").startswith("clase")),
+           "turnos": turnos}
+    falta = fonoar_sin_cargar(d, h, turnos)
+    if falta:
+        out["aviso"] = falta
+    return out
+
+
+def fonoar_sin_cargar(desde: str, hasta: str, turnos: list) -> str:
+    """Los miércoles atiende en Fonoar y la agenda llega por mail el martes
+    ~22 h. Si se consulta un miércoles cuya agenda todavía no entró, se avisa
+    (para no decir «no hay pacientes» cuando todavía no se sabe)."""
+    try:
+        d0, d1 = datetime.fromisoformat(desde).date(), datetime.fromisoformat(hasta).date()
+    except Exception:
+        return ""
+    hoy = _ahora().date()
+    faltan = []
+    dia = d0
+    while dia <= d1 and len(faltan) < 3:
+        if dia.weekday() == 2 and dia >= hoy and not any(
+                "agenda de Fonoar" in (t.get("notas") or "") and t.get("cuando", "").find(dia.strftime("%d/%m")) >= 0
+                for t in turnos):
+            faltan.append(dia)
+        dia += timedelta(days=1)
+    if not faltan:
+        return ""
+    fechas_txt = ", ".join(largo(f.isoformat()) for f in faltan)
+    return (f"La agenda de pacientes de Fonoar del {fechas_txt} todavía no llegó (Fonoar la manda por mail "
+            "la noche anterior, cerca de las 22 h, y entra sola). Los pacientes de Fonoar de ese día todavía "
+            "no están cargados: no digas que no hay pacientes, decí que la agenda aún no llegó.")
 
 
 def h_buscar_paciente(texto: str) -> dict:
@@ -290,8 +333,19 @@ def h_resumen_paciente(paciente_id: str) -> dict:
                      "ocupacion": p.get("ocupacion"), "demanda_vocal_horas": p.get("demanda_vocal_horas"),
                      "centro": NOMBRE_CENTRO.get(p.get("centro") or "", p.get("centro") or ""),
                      "obra_social": p.get("obra_social"), "derivador": p.get("derivador"),
-                     "notas_iniciales": (p.get("notas_iniciales") or "")[:300]},
+                     "notas_iniciales": (p.get("notas_iniciales") or "")[:300],
+                     "tipo": "alumno de canto (no es paciente clínico)" if p.get("tipo_atencion") == "canto"
+                     else "paciente clínico (voz)"},
     }
+    if p.get("tipo_atencion") == "canto":
+        out["canto"] = p.get("datos_canto") or {}
+    else:
+        try:
+            from tratamiento import tratamiento_paciente
+            tr = tratamiento_paciente(paciente_id, sb)
+            out["tratamiento"] = dict(tr["actual"], sesiones_previas_a_la_app=tr.get("previas"))
+        except Exception:
+            out["tratamiento"] = None
     a = _uno("anamnesis", paciente_id, "fecha")
     out["anamnesis"] = {"fecha": a.get("fecha"), "motivo": a.get("motivo_consulta"),
                         "diagnostico_orl": a.get("diagnostico_orl"),
@@ -429,7 +483,7 @@ def h_pendientes(dias: int = 7) -> dict:
     vistos, faltas = set(), []
     for t in agenda["turnos"]:
         pid = t.get("paciente_id")
-        if not pid or pid in vistos:
+        if not pid or pid in vistos or not t.get("atencion", "paciente").startswith("paciente"):
             continue
         vistos.add(pid)
         falta = []
@@ -496,8 +550,8 @@ class _PedidoFalso:
 
 
 def _turno(turno_id: str) -> dict:
-    filas = (_sb().table("turnos").select("id, fecha_hora, duracion_min, tipo, estado, notas, paciente_id, "
-                                          "pacientes(nombre_completo)")
+    filas = (_sb().table("turnos").select("id, fecha_hora, duracion_min, tipo, estado, notas, motivo, "
+                                          "paciente_id, pacientes(nombre_completo, tipo_atencion)")
              .eq("id", turno_id).execute().data or [])
     return filas[0] if filas else {}
 
@@ -615,7 +669,7 @@ def e_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
 
 
 ESTADOS = {"cancelado": "cancelar", "confirmado": "marcar como confirmado", "completado": "marcar como realizado",
-           "programado": "volver a programado"}
+           "no_asistio": "marcar como ausente (faltó)", "programado": "volver a programado"}
 
 
 def p_estado_turno(turno_id: str, estado: str) -> dict:
@@ -799,26 +853,60 @@ def _resumen_acustico(m: dict) -> str:
             "• AVQI: " + (v("avqi", "", 2) if m.get("avqi_calculable") else "no calculable con esta muestra"))
 
 
-def p_analizar(paciente_id: str, chat_id: str = "") -> dict:
+MUESTRAS = {"vocal": "vocal sostenida", "habla": "habla / lectura"}
+
+
+def _es_alumno(paciente_id: str) -> bool:
+    try:
+        filas = _sb().table("pacientes").select("tipo_atencion").eq("id", paciente_id).execute().data or []
+        return bool(filas) and (filas[0].get("tipo_atencion") or "") == "canto"
+    except Exception:
+        return False
+
+
+def _guardar_audio_drive(paciente_id: str, ruta: str, a: dict, titulo: str) -> str:
+    """Deja el audio original en la carpeta del paciente (para volver a
+    escucharlo). Devuelve "" o un aviso; nunca corta el análisis."""
+    if not _google_id():
+        return ""
+    try:
+        from archivos_drive import subir_archivo
+        from starlette.datastructures import Headers, UploadFile
+        with open(ruta, "rb") as fh:
+            up = UploadFile(file=fh, filename=a["nombre"], headers=Headers({"content-type": a["mime"]}))
+            _llamar(subir_archivo(paciente_id, _PedidoFalso({}, {"sub": _google_id()}), up, "audio",
+                                  "whatsapp_paciente", titulo, _ahora().date().isoformat(), "Recibido por Telegram"))
+        return ""
+    except Exception as e:
+        return f"\n(El audio no se pudo guardar en Drive: {str(e)[:80]})"
+
+
+def p_analizar(paciente_id: str, chat_id: str = "", tipo_muestra: str = "vocal") -> dict:
     a = _adjunto(chat_id)
     if a["clase"] not in ("audio", "video"):
         return {"error": "El archivo pendiente no es un audio."}
     nombre = _nombre_paciente(paciente_id)
     if not nombre:
         return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
-    return {"resumen": f"Analizar la voz del audio «{a['nombre']}» (ideal: /a/ sostenida 3-5 s) y guardar el "
-                       f"análisis acústico en la ficha de {nombre}."}
+    if _es_alumno(paciente_id):
+        return {"error": f"{nombre} es alumno/a de canto, no paciente: usá analizar_canto."}
+    tipo = MUESTRAS.get(tipo_muestra, MUESTRAS["vocal"])
+    return {"resumen": f"Analizar la voz del audio «{a['nombre']}» ({tipo}), guardar el análisis acústico en la "
+                       f"ficha de {nombre} (seguimiento semanal) y el audio en su carpeta."}
 
 
-def e_analizar(paciente_id: str, chat_id: str = "") -> dict:
+def e_analizar(paciente_id: str, chat_id: str = "", tipo_muestra: str = "vocal") -> dict:
     from engine_bioacustico import procesar_muestras_acusticas
     from voicelab_analysis import asegurar_wav_compatible
     a = _adjunto(chat_id)
     ruta = _descargar_a_temporal(a)
     wav = ruta
+    tipo = tipo_muestra if tipo_muestra in MUESTRAS else "vocal"
     try:
         wav = asegurar_wav_compatible(ruta)
         m = procesar_muestras_acusticas(wav)
+        aviso_drive = _guardar_audio_drive(paciente_id, ruta, a, f"Audio ({MUESTRAS[tipo]}) "
+                                           f"{_ahora().strftime('%d/%m')} · analizado")
     except Exception as e:
         return {"texto": f"No pude analizar ese audio ({str(e)[:150]}). Probá con una /a/ sostenida de 3-5 s, "
                          "sin ruido de fondo."}
@@ -834,15 +922,75 @@ def e_analizar(paciente_id: str, chat_id: str = "") -> dict:
                 "cpps_db": m.get("cpps_db"), "avqi": m.get("avqi") if m.get("avqi_calculable") else None}
     from api_clinica import guardar_analisis
     _llamar(guardar_analisis(paciente_id=paciente_id, evaluacion_id="", metrics_json=json.dumps(metricas),
-                             cross_check_json="{}", charts_json="{}", modo="telegram"))
+                             cross_check_json="{}", charts_json="{}",
+                             modo="whatsapp-habla" if tipo == "habla" else "telegram"))
     _adj_poner(chat_id, None)
     audio = m.get("audio") or {}
     aviso = ""
     if audio.get("issues"):
         aviso = "\n⚠️ Calidad de la muestra: " + "; ".join(audio["issues"][:3]) + ". Tomalo como orientativo."
+    if tipo == "habla":
+        aviso += "\nEs habla: jitter, shimmer y AVQI son poco fiables acá; mirá F0 y CPPS."
+    try:
+        previos = h_audios_recientes(paciente_id)["analisis"][:-1][-3:]
+        if previos:
+            aviso += "\nAnteriores (F0 · CPPS): " + " → ".join(
+                f"{x['fecha']}: {x.get('f0') or '—'} Hz · {x.get('cpps') or '—'} dB" for x in previos)
+    except Exception:
+        pass
     return {"texto": f"✅ Análisis guardado en la ficha de {_nombre_paciente(paciente_id)}:\n"
-                     f"{_resumen_acustico(m)}{aviso}\nGrabado con celular por Telegram: orientativo, "
+                     f"{_resumen_acustico(m)}{aviso}{aviso_drive}\nGrabado con celular: orientativo, "
                      "no reemplaza la toma en consultorio."}
+
+
+def h_audios_recientes(paciente_id: str) -> dict:
+    """Análisis acústicos del paciente en orden (seguimiento semana a semana)."""
+    filas = (_sb().table("analisis_acusticos").select("*").eq("paciente_id", paciente_id)
+             .order("fecha", desc=True).limit(12).execute().data or [])
+
+    def r(x, d=1):
+        return round(float(x), d) if isinstance(x, (int, float)) else None
+    return {"analisis": [{"fecha": _fecha_txt(x.get("fecha")), "origen": x.get("modo") or "",
+                          "f0": r(x.get("f0_mean_hz") or x.get("f0_mean")), "cpps": r(x.get("cpps_db")),
+                          "hnr": r(x.get("hnr_db")), "jitter": r(x.get("jitter_local_pct"), 2),
+                          "shimmer": r(x.get("shimmer_local_pct"), 2), "avqi": r(x.get("avqi"), 2)}
+                         for x in reversed(filas)]}
+
+
+def p_analizar_canto(paciente_id: str, chat_id: str = "") -> dict:
+    a = _adjunto(chat_id)
+    if a["clase"] not in ("audio", "video"):
+        return {"error": "El archivo pendiente no es un audio."}
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Alumno inexistente: buscalo primero con buscar_paciente."}
+    if not _es_alumno(paciente_id):
+        return {"error": f"{nombre} es paciente clínico, no alumno de canto: usá analizar_audio."}
+    return {"resumen": f"Analizar la grabación cantada «{a['nombre']}» de {nombre} (extensión, afinación, "
+                       "vibrato) y anotarla en su bitácora de canto."}
+
+
+def e_analizar_canto(paciente_id: str, chat_id: str = "") -> dict:
+    from canto import analizar_canto, anotar_en_bitacora, texto_canto
+    from voicelab_analysis import asegurar_wav_compatible
+    a = _adjunto(chat_id)
+    ruta = _descargar_a_temporal(a)
+    wav = ruta
+    try:
+        wav = asegurar_wav_compatible(ruta)
+        est = analizar_canto(wav)
+    except Exception as e:
+        return {"texto": f"No pude analizar esa grabación ({str(e)[:150]})."}
+    finally:
+        for r in {ruta, wav}:
+            try:
+                os.unlink(r)
+            except Exception:
+                pass
+    texto = texto_canto(est, f"Grabación de WhatsApp «{a['nombre']}»")
+    anotar_en_bitacora(paciente_id, texto)
+    _adj_poner(chat_id, None)
+    return {"texto": f"🎤 {texto}\nLo anoté en la bitácora de {_nombre_paciente(paciente_id)} (sección Canto)."}
 
 
 def p_crear_paciente(nombre_completo: str, sexo: str = "", centro: str = "", obra_social: str = "",
@@ -905,8 +1053,13 @@ ACCIONES = {
                          "(Drive). args: {paciente_id, tipo?: 'informe_orl'|'estudio'|'foto'|'video'|'audio'|"
                          "'documento', titulo?, origen?: 'whatsapp_paciente'|'whatsapp_orl'|'orl'|'consultorio'|'otro'}"),
     "analizar_audio": (p_analizar, e_analizar,
-                       "Analiza la voz del audio que mandó Matías (F0, jitter, shimmer, HNR, CPPS, AVQI) y lo "
-                       "guarda como análisis acústico del paciente. args: {paciente_id}"),
+                       "Audio de la voz de un PACIENTE clínico (p. ej. reenviado de WhatsApp): analiza F0, jitter, "
+                       "shimmer, HNR, CPPS y AVQI, lo guarda en su ficha (seguimiento semanal) y el audio en su "
+                       "carpeta. args: {paciente_id, tipo_muestra?: 'vocal' (vocal sostenida, por defecto) | "
+                       "'habla' (habla, lectura o conteo)}"),
+    "analizar_canto": (p_analizar_canto, e_analizar_canto,
+                       "Grabación cantada de un ALUMNO de canto (canción o vocalización): extensión usada, "
+                       "afinación y vibrato; se anota en su bitácora de canto. args: {paciente_id}"),
     "crear_paciente": (p_crear_paciente, e_crear_paciente,
                        "Carga un paciente nuevo. args: {nombre_completo, sexo?: 'masculino'|'femenino', centro?: "
                        "'fonoar_la_plata'|'due_brandsen'|'virtual', obra_social?, ocupacion?, derivador?, notas?}"),
@@ -1174,8 +1327,18 @@ def _ultima_evolucion(paciente_id: str, antes_de: str) -> str:
 
 
 def texto_previa(turno: dict, minutos: int) -> str:
+    if not turno.get("atencion", "paciente").startswith("paciente"):
+        # Alumno de canto: no es un paciente clínico, sin datos clínicos.
+        lineas = [f"🎤 En {minutos} min: clase de canto con {turno.get('paciente')} — {turno['cuando'][-5:]}"]
+        try:
+            from canto import resumen_alumno
+            lineas += resumen_alumno(turno["paciente_id"])
+        except Exception:
+            pass
+        return "\n".join(lineas)
     f = h_resumen_paciente(turno["paciente_id"]) if turno.get("paciente_id") else {}
     lineas = [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
+              + (f", {turno['sesion']}" if turno.get("sesion") else "")
               + (f" ({turno['centro']})" if turno.get("centro") else "")]
     an = f.get("anamnesis") or {}
     if an.get("motivo") or an.get("diagnostico_orl"):
@@ -1194,9 +1357,12 @@ def texto_previa(turno: dict, minutos: int) -> str:
     f0c = f.get("f0_conversacional") or []
     if f0c:
         lineas.append("• F0 al hablar: " + " → ".join(f"{x['mediana_hz']:.0f}" for x in f0c[-4:]) + " Hz")
-    tur = f.get("turnos") or {}
-    if tur:
-        lineas.append(f"• Sesiones previas: {tur.get('pasados', 0)}")
+    tr = f.get("tratamiento") or {}
+    if tr:
+        lineas.append(f"• Tratamiento: {tr.get('asistidas', 0)} asistidas, {tr.get('faltas', 0)} faltas, "
+                      f"{tr.get('canceladas', 0)} canceladas"
+                      + (f", quedan {tr['restantes']} de {tr['plan']}" if tr.get("restantes") is not None
+                         else " (falta saber cuántas sesiones tuvo antes de la app)"))
     evo = _ultima_evolucion(turno["paciente_id"], turno.get("fecha_hora") or _ahora().isoformat()) \
         if turno.get("paciente_id") else ""
     if evo:
@@ -1237,7 +1403,66 @@ def marcar_previa(turno_id: str) -> None:
     config_guardar("previas_enviadas", {hoy: list(set(enviadas.get(hoy, [])) | {turno_id})})
 
 
+def h_tratamiento(paciente_id: str) -> dict:
+    """Sesiones del tratamiento clínico numeradas, con asistencia."""
+    from tratamiento import etiqueta, tratamiento_paciente
+    tr = tratamiento_paciente(paciente_id)
+    plan = tr["actual"]["plan"]
+    return {"paciente": _nombre_paciente(paciente_id), "resumen": tr["actual"],
+            "sesiones_previas_a_la_app": tr.get("previas"),
+            "sesiones": [{"turno_id": x["turno_id"], "cuando": _txt_fecha(x["fecha_hora"]),
+                          "tipo": TIPO_TURNO.get(x["tipo"], x["tipo"]), "sesion": etiqueta(x, plan),
+                          "condicion": x["condicion"]} for x in tr["sesiones"]][-20:]}
+
+
+def _sesion_objetivo(paciente_id: str, turno_id: str = ""):
+    """(sesión elegida, tratamiento): la del turno pedido, o la de hoy / la última pasada."""
+    from tratamiento import tratamiento_paciente
+    tr = tratamiento_paciente(paciente_id)
+    ses = [x for x in tr["sesiones"] if x.get("numero")]
+    if turno_id:
+        return next((x for x in ses if x["turno_id"] == turno_id), None), tr
+    hoy = _ahora().date()
+    pasadas = [x for x in ses if a_ar(x["fecha_hora"]).date() <= hoy]
+    return ((pasadas or ses)[-1] if ses else None), tr
+
+
+def p_fijar_sesion(paciente_id: str, numero: int, turno_id: str = "", plan: int = 0) -> dict:
+    from tratamiento import etiqueta
+    s, tr = _sesion_objetivo(paciente_id, turno_id)
+    if not s:
+        return {"error": "No encontré esa sesión (sin sesiones clínicas, o el turno está cancelado, es una "
+                         "falta o una clase de canto)."}
+    if s["ciclo"] > 0:
+        return {"error": "Ese turno viene después de una evaluación registrada: su número ya se calcula solo "
+                         f"({etiqueta(s, tr['actual']['plan'])})."}
+    try:
+        numero = int(numero)
+        assert numero >= 1
+    except Exception:
+        return {"error": "numero debe ser un número de sesión (1, 2, 3…)."}
+    extra = f" y el plan en {int(plan)} sesiones" if plan else ""
+    return {"resumen": f"Dejar sentado que el turno del {_fecha_txt(s['fecha_hora'])} de "
+                       f"{_nombre_paciente(paciente_id)} es la sesión {numero}{extra}. Las demás se recalculan."}
+
+
+def e_fijar_sesion(paciente_id: str, numero: int, turno_id: str = "", plan: int = 0) -> dict:
+    from tratamiento import fijar_numero, guardar_datos_paciente
+    s, _tr = _sesion_objetivo(paciente_id, turno_id)
+    fijar_numero(paciente_id, s["turno_id"], int(numero))
+    if plan:
+        guardar_datos_paciente(paciente_id, plan=int(plan))
+    r = h_tratamiento(paciente_id)["resumen"]
+    return {"texto": f"✅ Listo. Va por la sesión {r['ultima_numero']} de {r['plan']}"
+                     + (f"; quedan {r['restantes']}." if r.get("restantes") is not None else ".")}
+
+
 HERRAMIENTAS.update({
+    "audios_recientes": (h_audios_recientes, "Análisis acústicos del paciente en orden (audios de WhatsApp, "
+                                             "consultorio): para ver la evolución semana a semana. args: {paciente_id}"),
+    "tratamiento": (h_tratamiento, "Sesiones del tratamiento clínico de un paciente: número de sesión (la "
+                                   "evaluación es la 1; en general son 8), asistió/faltó/canceló/sin confirmar. "
+                                   "args: {paciente_id}"),
     "huecos_libres": (h_huecos, "Horarios libres de la agenda según el horario de atención, turnos y bloqueos "
                                 "(también lista los bloqueos con su bloqueo_id). args: {desde?, hasta?: como "
                                 "los dijo Matías, duracion_min?: 45}"),
@@ -1255,6 +1480,10 @@ ACCIONES.update({
                      "Turno fijo semanal: agenda el mismo día y hora varias semanas. args: {paciente_id, fecha: "
                      "primera fecha como la dijo Matías, hora, semanas?: 4 (máx. 24), duracion_min?, tipo?, "
                      "modalidad?, motivo?}"),
+    "fijar_sesion": (p_fijar_sesion, e_fijar_sesion,
+                     "Deja sentado en qué número de sesión va un paciente que ya venía antes de la app "
+                     "(«Yesica hoy hizo la 4ª»). args: {paciente_id, numero, turno_id?: por defecto el de hoy "
+                     "o el último, plan?: total de sesiones si no son 8}"),
     "registrar_evolucion": (p_evolucion, e_evolucion,
                             "Guarda la evolución de la sesión (lo que Matías dicta al terminar) en el turno de hoy "
                             "o de los últimos 3 días y lo marca realizado. args: {paciente_id, texto, turno_id?, "
@@ -1283,8 +1512,9 @@ def _sistema() -> str:
         f"Próximos días: {calendario}.\n"
         "Centros: Fonoar La Plata (entrega su propio cuadernillo), DUE Brandsen y Atención virtual.\n"
         "Si un mensaje empieza con «(adjunto pendiente: …)», Matías mandó un archivo: preguntá de qué "
-        "paciente es si no lo dice, y proponé archivar_adjunto (fotos, PDF, informes) o analizar_audio "
-        "(audio de la voz del paciente; si es una /a/ sostenida sirve para el análisis acústico).\n"
+        "paciente o alumno es si no lo dice, y proponé archivar_adjunto (fotos, PDF, informes); para un audio "
+        "de un paciente clínico, analizar_audio (tipo_muestra 'vocal' si es una vocal sostenida, 'habla' si "
+        "habla o lee): queda en su seguimiento semanal; para un alumno de canto que canta, analizar_canto.\n"
         "Los mensajes que empiezan con «(nota de voz)» son transcripciones automáticas: pueden traer "
         "errores en nombres propios; si un nombre no aparece, buscá por partes o preguntá.\n\n"
         "FECHAS: no calcules fechas ni días de la semana. Pasá a las herramientas y acciones la expresión "
@@ -1306,7 +1536,16 @@ def _sistema() -> str:
         "sesión (o dicta la evolución), usá registrar_evolucion con el texto ordenado.\n"
         "- Lo que no está en la lista (borrar pacientes, editar fichas, cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
-        "- Si hay varios pacientes o turnos posibles, preguntá cuál.\n\n"
+        "- Si hay varios pacientes o turnos posibles, preguntá cuál.\n"
+        "- PACIENTES Y ALUMNOS SON COSAS DISTINTAS. Un paciente clínico (voz) es atención fonoaudiológica; "
+        "un alumno de canto toma clases (no es paciente, no tiene datos clínicos). En la agenda cada turno "
+        "trae 'atencion'. Si Matías pregunta por pacientes, hablá solo de pacientes clínicos y mencioná las "
+        "clases de canto aparte, nunca como pacientes. Si la agenda trae 'aviso' (la agenda de Fonoar de "
+        "ese día aún no llegó), decilo en vez de afirmar que no hay pacientes.\n"
+        "- Tratamiento: en Fonoar EVAL = evaluación (sesión 1) y TTO = tratamiento; en general son 8 "
+        "sesiones. Cada turno clínico trae 'sesion' («sesión 3 de 8», o «3ª registrada» si falta saber "
+        "cuántas tuvo antes de la app: preguntalo y usá fijar_sesion). Para marcar asistencia usá "
+        "estado_turno (completado = vino, no_asistio = faltó, cancelado = canceló).\n\n"
         f"Herramientas (lectura):\n{lista}\n\nAcciones (requieren confirmación):\n{acciones}\n\n"
         "Respondé SIEMPRE un único objeto JSON, sin texto fuera de él, con una de estas formas:\n"
         '{"accion": "herramienta", "nombre": "<herramienta o acción>", "args": {...}}\n'
@@ -1587,20 +1826,44 @@ COMANDOS = [
 ]
 
 
+ESTADO_TXT = {"completado": "asistió", "no_asistio": "faltó", "confirmado": "confirmado"}
+
+
+def _lineas_turnos(turnos: list, varios_dias: bool, canto: bool) -> list:
+    lineas, dia_previo = [], ""
+    for t in turnos:
+        dia, hora = t["cuando"][:-6], t["cuando"][-5:]
+        if varios_dias and dia != dia_previo:
+            lineas.append(f"{dia}:")
+            dia_previo = dia
+        extra = (f" · {ESTADO_TXT.get(t.get('estado'), t.get('estado'))}"
+                 if t.get("estado") not in (None, "programado") else "")
+        if canto:
+            lineas.append(f"• {hora} {t['paciente']}{extra}")
+        else:
+            lineas.append(f"• {hora} {t['paciente']} — {t['tipo']}"
+                          + (f", {t['sesion']}" if t.get("sesion") else "")
+                          + f" ({t['centro'] or 'sin centro'}){extra}")
+    return lineas
+
+
 def _texto_agenda(desde, hasta, titulo: str) -> str:
     ag = h_agenda(desde.isoformat(), hasta.isoformat())
     activos = [t for t in ag["turnos"] if t.get("estado") != "cancelado"]
-    if not activos:
-        return f"{titulo}: sin turnos."
-    lineas = [f"{titulo} ({len(activos)} turno{'s' if len(activos) != 1 else ''}):"]
-    dia_previo = ""
-    for t in activos:
-        dia, hora = t["cuando"][:-6], t["cuando"][-5:]
-        if desde != hasta and dia != dia_previo:
-            lineas.append(f"\n{dia}")
-            dia_previo = dia
-        extra = f" · {t['estado']}" if t.get("estado") not in (None, "programado") else ""
-        lineas.append(f"• {hora} {t['paciente']} — {t['tipo']} ({t['centro'] or 'sin centro'}){extra}")
+    clinicos = [t for t in activos if t.get("atencion", "paciente").startswith("paciente")]
+    canto = [t for t in activos if not t.get("atencion", "paciente").startswith("paciente")]
+    varios = desde != hasta
+    lineas = [f"{titulo}:"]
+    if clinicos:
+        lineas.append(f"\n🩺 Pacientes ({len(clinicos)}):")
+        lineas += _lineas_turnos(clinicos, varios, False)
+    else:
+        lineas.append("\n🩺 Pacientes: ninguno cargado.")
+    if ag.get("aviso"):
+        lineas.append("⚠️ " + ag["aviso"].split(": no digas")[0] + ".")
+    if canto:
+        lineas.append(f"\n🎤 Clases de canto ({len(canto)}):")
+        lineas += _lineas_turnos(canto, varios, True)
     return "\n".join(lineas)
 
 
@@ -1663,6 +1926,12 @@ def aviso_agenda_importada(resultado: dict) -> None:
     nuevos = resultado.get("pacientes_nuevos") or 0
     if nuevos:
         lineas.append(f"Cargué {nuevos} paciente{'s' if nuevos > 1 else ''} nuevo{'s' if nuevos > 1 else ''} en la app.")
+    sin_numero = [d["paciente"] for d in resultado.get("detalle") or []
+                  if d.get("accion_paciente") == "nuevo" and d.get("tipo") in ("terapia", "control")
+                  and d.get("motivo", "") != "Clase de canto"]
+    if sin_numero:
+        lineas.append(f"Vienen como tratamiento sin evaluación registrada: {', '.join(sin_numero)}. "
+                      "¿Por qué sesión van? Decime, por ejemplo, «Yesica va por la 4ª» y llevo la cuenta.")
     lineas.append("A las 7:30 de ese día te mando el repaso de cada paciente.")
     avisar("\n".join(lineas))
 
@@ -1701,29 +1970,117 @@ def repaso_del_dia(llm=None, fecha: str = "") -> str:
     """Texto del repaso de los pacientes del día ("" si no hay turnos)."""
     dia = fecha or _ahora().date().isoformat()
     agenda = h_agenda(dia, dia)
-    if not agenda["turnos"]:
+    activos = [t for t in agenda["turnos"] if t.get("estado") != "cancelado"]
+    clinicos = [t for t in activos if t.get("atencion", "paciente").startswith("paciente")]
+    canto = [t for t in activos if not t.get("atencion", "paciente").startswith("paciente")]
+    if not activos and not agenda.get("aviso"):
         return ""
-    fichas = []
-    for t in agenda["turnos"]:
-        ficha = h_resumen_paciente(t["paciente_id"]) if t.get("paciente_id") else {}
-        fichas.append({"turno": t, "ficha": ficha})
-    pedido = (
-        "Armá el repaso de la jornada de hoy para Matías, un bloque por paciente en orden de hora: "
-        "hora, nombre, centro y tipo de turno; en qué punto del tratamiento está (turnos previos, última "
-        "evaluación); evolución de la F0 conversacional si hay datos (en Hz y, si podés, en semitonos); y "
-        "qué conviene revisar o completar (ej. falta anamnesis, falta informe ORL, VHI-10 pendiente). "
-        "Breve y concreto. Cerrá con una línea de resumen. Datos:\n" + _resultado_texto(fichas)
-    )
-    try:
-        texto = pensar(pedido, llm=llm)
-    except Exception:
-        texto = ""
-    if not texto or texto.startswith("Me trabé"):
-        lineas = [f"Repaso de hoy ({len(agenda['turnos'])} turnos):"]
-        for t in agenda["turnos"]:
-            lineas.append(f"• {t['cuando'][-5:]} {t['paciente']} — {t['tipo']} ({t['centro'] or 'sin centro'})")
-        texto = "\n".join(lineas)
+    texto = ""
+    if clinicos:
+        fichas = [{"turno": t, "ficha": h_resumen_paciente(t["paciente_id"]) if t.get("paciente_id") else {}}
+                  for t in clinicos]
+        pedido = (
+            "Armá el repaso de los PACIENTES CLÍNICOS de hoy para Matías (las clases de canto van aparte, no "
+            "las incluyas), un bloque por paciente en orden de hora: hora, nombre, centro y tipo de turno; "
+            "número de sesión del tratamiento (campo 'sesion', ej. «sesión 4 de 8»; si es relativo, decí que "
+            "falta saber cuántas tuvo antes), faltas o cancelaciones previas, última evaluación; evolución de "
+            "la F0 conversacional si hay datos (en Hz y, si podés, en semitonos); y qué conviene revisar o "
+            "completar (ej. falta anamnesis, falta informe ORL, VHI-10 pendiente). Breve y concreto. Cerrá "
+            "con una línea de resumen. Datos:\n" + _resultado_texto(fichas)
+        )
+        try:
+            texto = pensar(pedido, llm=llm)
+        except Exception:
+            texto = ""
+        if not texto or texto.startswith("Me trabé"):
+            texto = "\n".join([f"🩺 Pacientes de hoy ({len(clinicos)}):"] + _lineas_turnos(clinicos, False, False))
+    elif agenda.get("aviso"):
+        texto = "🩺 Pacientes: " + agenda["aviso"].split(": no digas")[0] + "."
+    else:
+        texto = "🩺 Hoy no hay pacientes clínicos."
+    if canto:
+        texto += f"\n\n🎤 Clases de canto ({len(canto)}):\n" + "\n".join(_lineas_turnos(canto, False, True))
     return texto
+
+
+# ─── Asistencia: «¿vino?» al terminar cada turno ───────────────────────
+
+ASISTENCIA = {"v": ("completado", "✅ Vino"), "f": ("no_asistio", "❌ Faltó"), "c": ("cancelado", "🚫 Canceló")}
+
+
+def asistencia_sin_confirmar(ahora: datetime = None, dias: int = 7, margen_min: int = 10) -> list:
+    """Turnos (pacientes y alumnos) ya terminados, todavía en programado o
+    confirmado: hay que dejar sentado si vino, faltó o canceló."""
+    ahora = ahora or _ahora()
+    ag = h_agenda((ahora.date() - timedelta(days=dias)).isoformat(), ahora.date().isoformat())
+    salida = []
+    for t in ag["turnos"]:
+        if t.get("estado") not in ("programado", "confirmado"):
+            continue
+        ini = a_ar(t.get("fecha_hora_iso") or "")
+        if not ini:
+            continue
+        fin = ini + timedelta(minutes=int(t.get("duracion_min") or 45) + margen_min)
+        if fin <= ahora:
+            salida.append(t)
+    return salida
+
+
+def botones_asistencia(turnos: list) -> list:
+    filas = []
+    for t in turnos[:12]:
+        nombre = (t.get("paciente") or "?").split()[0]
+        icono = "" if t.get("atencion", "paciente").startswith("paciente") else "🎤 "
+        quien = f"{icono}{nombre} {t['cuando'][-11:-6].strip()} {t['cuando'][-5:]}"
+        filas.append([{"text": f"{ASISTENCIA['v'][1]} · {quien}", "callback_data": f"as:v:{t['turno_id']}"},
+                      {"text": ASISTENCIA["f"][1], "callback_data": f"as:f:{t['turno_id']}"},
+                      {"text": ASISTENCIA["c"][1], "callback_data": f"as:c:{t['turno_id']}"}])
+    return filas
+
+
+def preguntar_asistencia(ahora: datetime = None, solo_nuevos: bool = True) -> int:
+    """Manda un mensaje con botones por los turnos terminados sin confirmar
+    (una vez por turno si solo_nuevos). Devuelve cuántos preguntó."""
+    turnos = asistencia_sin_confirmar(ahora)
+    if solo_nuevos:
+        _CACHE_CONFIG.pop("asistencia_preguntada", None)
+        ya = set(config_leer("asistencia_preguntada") or [])
+        turnos = [t for t in turnos if t["turno_id"] not in ya]
+    if not turnos:
+        return 0
+    ya = set(config_leer("asistencia_preguntada") or []) | {t["turno_id"] for t in turnos}
+    config_guardar("asistencia_preguntada", sorted(ya)[-300:])
+    clin = [t for t in turnos if t.get("atencion", "paciente").startswith("paciente")]
+    texto = ("¿Cómo fueron estos turnos? Tocá una opción y lo dejo registrado"
+             + (" (cuenta para el número de sesión del tratamiento)" if clin else "") + ":")
+    lineas = [f"• {t['cuando']} {t['paciente']}"
+              + (f" — {t['sesion']}" if t.get("sesion") else (" — clase de canto" if t not in clin else ""))
+              for t in turnos[:12]]
+    _responder(chat_vinculado(), {"texto": texto + "\n" + "\n".join(lineas), "botones": botones_asistencia(turnos)})
+    return len(turnos)
+
+
+def registrar_asistencia(turno_id: str, codigo: str) -> str:
+    estado, txt = ASISTENCIA[codigo]
+    t = _turno(turno_id)
+    if not t:
+        return "Ese turno ya no existe."
+    _actualizar_turno(turno_id, estado=estado)
+    nombre = (t.get("pacientes") or {}).get("nombre_completo") or "el paciente"
+    extra = ""
+    try:
+        from tratamiento import es_canto, etiqueta, tratamiento_paciente
+        if not es_canto(t) and t.get("paciente_id"):
+            tr = tratamiento_paciente(t["paciente_id"])
+            s = next((x for x in tr["sesiones"] if x["turno_id"] == turno_id), None)
+            a = tr["actual"]
+            extra = (f" ({etiqueta(s, a['plan'])})" if s and s.get("numero") else "") + \
+                    f". Tratamiento: {a['asistidas']} asistidas, {a['faltas']} faltas"
+            if a.get("restantes") is not None:
+                extra += f", quedan {a['restantes']} de {a['plan']}"
+    except Exception:
+        traceback.print_exc()
+    return f"{txt.split(' ', 1)[0]} {nombre}, {_fecha_txt(t['fecha_hora'])}: {txt.split(' ', 1)[1].lower()}{extra}."
 
 
 # ─── Rutas ─────────────────────────────────────────────────────────────
@@ -1806,8 +2163,21 @@ def _procesar_callback(cb: dict) -> None:
     _tg("answerCallbackQuery", {"callback_query_id": cb.get("id")})
     if not chat_id or chat_id != chat_vinculado() or ":" not in datos:
         return
-    tipo, pid = datos.split(":", 1)
     msg_id = (cb.get("message") or {}).get("message_id")
+    m = re.fullmatch(r"as:([vfc]):([0-9a-f-]{8,})", datos)
+    if m:  # asistencia: saca solo la fila de ese turno
+        filas = (((cb.get("message") or {}).get("reply_markup") or {}).get("inline_keyboard") or [])
+        quedan = [f for f in filas if not any(m.group(2) in (b.get("callback_data") or "") for b in f)]
+        if msg_id:
+            _tg("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id,
+                                           "reply_markup": {"inline_keyboard": quedan}})
+        try:
+            enviar(registrar_asistencia(m.group(2), m.group(1)), chat_id)
+        except Exception as e:
+            traceback.print_exc()
+            enviar(f"No pude registrarlo ({str(e)[:120]}). Probá de nuevo o marcalo en la agenda.", chat_id)
+        return
+    tipo, pid = datos.split(":", 1)
     if msg_id:  # saca los botones para que no se toque dos veces
         _tg("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id,
                                        "reply_markup": {"inline_keyboard": []}})
@@ -1846,10 +2216,11 @@ def _procesar_update(update: dict) -> None:
         _adj_poner(chat_id, dict(adj, vence=time.time() + 3600))
         leyenda = (msg.get("caption") or "").strip()
         if not leyenda:
-            que = ("archivarlo en su ficha o analizar la voz (si es una /a/ sostenida)" if adj["clase"] == "audio"
+            que = ("analizarlo y sumarlo a su seguimiento (paciente: vocal sostenida o habla; alumno de "
+                   "canto: afinación y extensión) o solo archivarlo" if adj["clase"] == "audio"
                    else "archivarlo en su ficha")
             enviar(f"Recibí {('la ' if adj['clase'] == 'foto' else 'el ')}{adj['clase']} «{adj['nombre']}». "
-                   f"¿De qué paciente es? Puedo {que}.", chat_id)
+                   f"¿De quién es? Puedo {que}.", chat_id)
             return
         texto = leyenda
     # Notas de voz propias y videomensajes: se transcriben y siguen como texto.
@@ -1926,6 +2297,10 @@ async def repaso_dia(tareas: BackgroundTasks):
         texto = repaso_del_dia()
         if texto:
             enviar(texto)
+        try:  # recordatorio de los turnos de días anteriores sin confirmar
+            preguntar_asistencia(solo_nuevos=False)
+        except Exception:
+            traceback.print_exc()
     tareas.add_task(_enviar)
     return {"ok": True, "motivo": "enviando"}
 
@@ -1949,6 +2324,9 @@ async def previa(tareas: BackgroundTasks):
                 enviar(texto_previa(t, minutos))
             except Exception:
                 traceback.print_exc()
-    if pendientes:
-        tareas.add_task(_enviar)
+        try:  # turnos que ya terminaron: ¿vino, faltó o canceló?
+            preguntar_asistencia()
+        except Exception:
+            traceback.print_exc()
+    tareas.add_task(_enviar)
     return {"ok": True, "avisos": len(pendientes)}

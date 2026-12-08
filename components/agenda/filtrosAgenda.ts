@@ -43,6 +43,7 @@ export function esVirtual(t: any): boolean {
 
 /** Clase de canto (alumno) en lugar de paciente de voz. */
 export function esCanto(t: any): boolean {
+  if (t.atencion) return t.atencion === 'canto';
   return /canto/i.test(`${t.motivo || ''} ${t.notas || ''} ${t.pacientes?.tipo_atencion || ''}`);
 }
 
@@ -52,8 +53,17 @@ export function centroTurno(t: any): string {
   return t.pacientes?.centro || t.centro || '';
 }
 
+/** Pacientes y alumnos de canto no se mezclan: «Todos» y cada centro son
+ * solo pacientes clínicos; las clases de canto se ven con su propio filtro. */
 export function pasaFiltroCentro(t: any, filtro: FiltroCentro): boolean {
-  if (filtro === 'TODOS') return true;
   if (filtro === 'CANTO') return esCanto(t);
+  if (esCanto(t)) return false;
+  if (filtro === 'TODOS') return true;
   return centroTurno(t) === filtro;
+}
+
+/** El turno ya terminó y nadie marcó si vino. */
+export function sinConfirmar(t: any, ahora: number = Date.now()): boolean {
+  const fin = new Date(t.fecha_hora).getTime() + (Number(t.duracion_min) || 45) * 60000;
+  return ['programado', 'confirmado', undefined, null, ''].includes(t.estado) && fin < ahora;
 }
