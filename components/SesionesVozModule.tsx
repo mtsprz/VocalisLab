@@ -328,7 +328,7 @@ export default function SesionesVozModule({ pacienteId }: Props) {
         <div className="flex items-center gap-2 text-xs">
           {alm?.ok && (
             <span className="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center gap-1.5" title="Uso de almacenamiento Companion">
-              <HardDrive size={13} /> {(alm.used_bytes / 1048576).toFixed(0)} / {(alm.quota_bytes / 1073741824).toFixed(1)} GB · {alm.sessions_count} sesiones
+              <HardDrive size={13} /> {alm.used_bytes >= 1073741824 ? `${(alm.used_bytes / 1073741824).toFixed(1)} GB` : `${(alm.used_bytes / 1048576).toFixed(0)} MB`} de {(alm.quota_bytes / 1073741824).toFixed(1)} GB · {alm.sessions_count} sesiones
             </span>
           )}
           <button onClick={() => { cargarSesiones(); cargarAux(); }} className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-white/10 font-bold flex items-center gap-1.5 hover:bg-gray-100 dark:hover:bg-white/5">

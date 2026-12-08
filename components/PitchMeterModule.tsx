@@ -4,6 +4,7 @@ import { useClinical } from './ClinicalContext';
 import { useAuth } from './AuthContext';
 import { CONVENCION_OCTAVAS, RANGOS_RESPALDO, edadDesde, elegirRangoNormativo, notaDesdeMidi, notaEs, promedioTexto } from './vozNormas';
 import { diaAR } from '../utils/fechas';
+import { tocarNota } from '../utils/tocarNota';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -46,6 +47,7 @@ export default function PitchMeterModule({ contexto = 'pitchmeter' }: PitchMeter
   const inicioRef = useRef<number>(0);
 
   const [active, setActive] = useState(false);
+  const [teclaTocada, setTeclaTocada] = useState<number | null>(null);
   const [currentFreq, setCurrentFreq] = useState<number | null>(null);
   const [pitchHistory, setHistory] = useState<number[]>([]);
   const [sexo, setSexo] = useState(clinical.data.paciente.sexo || 'Femenino');
@@ -302,6 +304,23 @@ export default function PitchMeterModule({ contexto = 'pitchmeter' }: PitchMeter
   // Calculate piano layout width percentage
   const whiteKeys = keys.filter(k => !k.isBlack);
   const whiteKeyWidthPct = 100 / whiteKeys.length;
+  // Centro (en %) de cada tecla según el dibujo real: blancas de igual ancho,
+  // negras sobre el borde entre dos blancas. La línea en vivo interpola entre
+  // centros, así queda justo encima de la tecla que suena.
+  const centroTecla = (m: number) => {
+    const blancasAntes = keys.filter(k => !k.isBlack && k.midi < m).length;
+    const negra = keys.find(k => k.midi === m)?.isBlack;
+    return negra ? blancasAntes * whiteKeyWidthPct : (blancasAntes + 0.5) * whiteKeyWidthPct;
+  };
+  const posicionPct = (exactMidi: number) => {
+    const a = Math.floor(exactMidi), b = Math.min(MAX_MIDI, a + 1);
+    return centroTecla(a) + (centroTecla(b) - centroTecla(a)) * (exactMidi - a);
+  };
+  const tocar = (m: number) => {
+    tocarNota(m);
+    setTeclaTocada(m);
+    window.setTimeout(() => setTeclaTocada(t => (t === m ? null : t)), 350);
+  };
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -439,11 +458,17 @@ export default function PitchMeterModule({ contexto = 'pitchmeter' }: PitchMeter
             {whiteKeys.map((wk, idx) => {
               const isCurrentKey = currentNoteInfo?.midi === wk.midi;
               return (
-                <div
+                <button
+                  type="button"
                   key={wk.midi}
+                  onPointerDown={(e) => { e.preventDefault(); tocar(wk.midi); }}
+                  title={`${wk.noteName} · ${wk.freq.toFixed(1)} Hz`}
+                  aria-label={`Tocar ${wk.noteName}`}
                   style={{ width: `${whiteKeyWidthPct}%` }}
-                  className={`relative h-full border-r border-slate-300 rounded-b-md transition-colors ${
-                    isCurrentKey
+                  className={`relative h-full border-r border-slate-300 rounded-b-md transition-colors cursor-pointer touch-none ${
+                    teclaTocada === wk.midi
+                      ? 'bg-indigo-300'
+                      : isCurrentKey
                       ? 'bg-emerald-400 shadow-lg shadow-emerald-400/50'
                       : 'bg-slate-100 hover:bg-slate-200'
                   }`}
@@ -451,28 +476,32 @@ export default function PitchMeterModule({ contexto = 'pitchmeter' }: PitchMeter
                   <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-bold text-slate-700">
                     {wk.noteName.startsWith('Do') && !wk.noteName.includes('#') ? wk.noteName : ''}
                   </span>
-                </div>
+                </button>
               );
             })}
 
             {/* Black Keys Positioned Absolutely */}
             {keys.map((k) => {
               if (!k.isBlack) return null;
-              // Calculate offset relative to total MIDI range (36 to 84)
-              const positionPct = ((k.midi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI)) * 100;
               const isCurrentKey = currentNoteInfo?.midi === k.midi;
 
               return (
-                <div
+                <button
+                  type="button"
                   key={k.midi}
+                  onPointerDown={(e) => { e.preventDefault(); tocar(k.midi); }}
+                  title={`${k.noteName} · ${k.freq.toFixed(1)} Hz`}
+                  aria-label={`Tocar ${k.noteName}`}
                   style={{
-                    left: `${positionPct}%`,
+                    left: `${centroTecla(k.midi)}%`,
                     width: `${whiteKeyWidthPct * 0.65}%`,
                   }}
-                  className={`absolute top-0 h-[60%] -translate-x-1/2 rounded-b-md z-10 transition-colors ${
-                    isCurrentKey
+                  className={`absolute top-0 h-[60%] -translate-x-1/2 rounded-b-md z-10 transition-colors cursor-pointer touch-none ${
+                    teclaTocada === k.midi
+                      ? 'bg-indigo-500'
+                      : isCurrentKey
                       ? 'bg-emerald-500 ring-2 ring-emerald-300 shadow-lg shadow-emerald-500/50'
-                      : 'bg-slate-900 border border-slate-800'
+                      : 'bg-slate-900 border border-slate-800 hover:bg-slate-700'
                   }`}
                 />
               );
@@ -482,7 +511,7 @@ export default function PitchMeterModule({ contexto = 'pitchmeter' }: PitchMeter
             {currentNoteInfo && currentNoteInfo.exactMidi >= MIN_MIDI && currentNoteInfo.exactMidi <= MAX_MIDI && (
               <div
                 style={{
-                  left: `${((currentNoteInfo.exactMidi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI)) * 100}%`,
+                  left: `${posicionPct(currentNoteInfo.exactMidi)}%`,
                 }}
                 className="absolute top-0 bottom-0 w-1 bg-emerald-400 z-20 shadow-[0_0_12px_#34d399] -translate-x-1/2 pointer-events-none transition-all duration-75"
               >

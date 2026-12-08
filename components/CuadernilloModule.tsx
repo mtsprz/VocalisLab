@@ -788,7 +788,7 @@ export default function CuadernilloModule({ pacienteId, initialExerciseIds, onAr
             fecha_inicio: fechaInicio,
           }),
         });
-        const ctype0 = r.headers.get('content-type', '');
+        const ctype0 = r.headers.get('content-type') || '';
         if (motorExport === 'html_pdf') {
           if (r.ok && ctype0.includes('pdf')) {
             const blob = await r.blob();

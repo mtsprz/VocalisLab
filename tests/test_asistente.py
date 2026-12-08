@@ -30,6 +30,7 @@ def entorno(monkeypatch):
     monkeypatch.setattr(A, "LLAMADAS_TG", llamadas_tg, raising=False)
     A._HISTORIAL.clear()
     A._PENDIENTES.clear()
+    A._ADJUNTOS.clear()
     A._UPDATES_VISTOS.clear()
     return config, enviados
 
@@ -353,3 +354,118 @@ def test_resumen_acustico_legible():
     t = A._resumen_acustico({"f0_mean": 201.44, "f0_min": 180, "f0_max": 220, "jitter_pct": 0.412,
                              "shimmer_pct": 3.1, "hnr_db": 21.3, "cpps_db": 12.04, "avqi_calculable": False})
     assert "F0 media: 201.4 Hz" in t and "Jitter: 0.41 %" in t and "AVQI: no calculable" in t
+
+
+# ─── Fase 3: secretario confiable ─────────────────────────────────────
+
+def _reinicio():
+    """Simula que Render reinició el servidor: se pierde todo lo que estaba en memoria."""
+    A._HISTORIAL.clear()
+    A._PENDIENTES.clear()
+    A._ADJUNTOS.clear()
+
+
+def test_la_confirmacion_sobrevive_un_reinicio(cliente, entorno, monkeypatch):
+    config, enviados = entorno
+    config["chat_id"] = "555"
+    ejecutados = []
+    _accion_falsa(monkeypatch, ejecutados)
+    A.proponer("555", {"nombre": "agendar_turno", "args": {"paciente_id": "p1", "fecha": "2026-12-10",
+                                                          "hora": "10:00"}, "resumen": "Agendar"})
+    _reinicio()
+    cliente.post("/api/asistente/telegram", json=_update("sí", uid=60), headers=_h())
+    assert ejecutados == [("p1", "2026-12-10", "10:00")]
+
+
+def test_la_memoria_y_el_archivo_sobreviven_un_reinicio(cliente, entorno, monkeypatch):
+    config, enviados = entorno
+    config["chat_id"] = "555"
+    historiales = []
+    monkeypatch.setattr(A, "pensar", lambda texto, hist=None, llm=None, **kw: historiales.append(hist) or "ok")
+    cliente.post("/api/asistente/telegram", json=_update("¿qué tengo el jueves?", uid=61), headers=_h())
+    upd = {"update_id": 62, "message": {"chat": {"id": 555}, "document": {
+        "file_id": "D1", "mime_type": "application/pdf", "file_name": "informe.pdf"}}}
+    cliente.post("/api/asistente/telegram", json=upd, headers=_h())
+    _reinicio()
+    vistos = []
+    monkeypatch.setattr(A, "pensar", lambda texto, hist=None, llm=None, **kw: vistos.append((texto, hist)) or "ok")
+    cliente.post("/api/asistente/telegram", json=_update("es de Juan", uid=63), headers=_h())
+    texto, hist = vistos[-1]
+    assert texto.startswith("(adjunto pendiente: documento «informe.pdf»)")
+    assert any("jueves" in m["content"] for m in hist)
+
+
+def test_varias_acciones_se_confirman_juntas(cliente, entorno, monkeypatch):
+    config, enviados = entorno
+    config["chat_id"] = "555"
+    ejecutados = []
+    _accion_falsa(monkeypatch, ejecutados)
+    anotados = []
+    monkeypatch.setitem(A.ACCIONES, "anotar_turno", (
+        lambda turno_id, texto: {"resumen": f"Anotar «{texto}»"},
+        lambda turno_id, texto: anotados.append(texto) or {"texto": "📝 Anotado"}, "x"))
+    pasos = iter([{"accion": "herramienta", "nombre": "agendar_turno",
+                   "args": {"paciente_id": "p1", "fecha": "2026-12-10", "hora": "18:00"}},
+                  {"accion": "herramienta", "nombre": "anotar_turno",
+                   "args": {"turno_id": "t1", "texto": "trajo el informe"}},
+                  {"accion": "responder", "texto": "Listo, te dejo las dos."}])
+    monkeypatch.setattr(A, "_llm_json", lambda m: next(pasos))
+    cliente.post("/api/asistente/telegram",
+                 json=_update("pasala al jueves 18 y anotale que trajo el informe", uid=64), headers=_h())
+    metodo, datos = A.LLAMADAS_TG[-1]
+    assert "Son 2 cosas" in datos["text"] and "Anotar «trajo el informe»" in datos["text"]
+    boton = datos["reply_markup"]["inline_keyboard"][0][0]
+    assert boton["text"] == "✅ Confirmar las 2"
+    assert ejecutados == [] and anotados == []
+    _reinicio()
+    cb = {"update_id": 65, "callback_query": {"id": "c", "data": boton["callback_data"],
+                                              "message": {"message_id": 3, "chat": {"id": 555}}}}
+    cliente.post("/api/asistente/telegram", json=cb, headers=_h())
+    assert ejecutados == [("p1", "2026-12-10", "18:00")] and anotados == ["trajo el informe"]
+    assert "✅ Agendado" in enviados[-1][1] and "📝 Anotado" in enviados[-1][1]
+
+
+def test_si_una_accion_falla_frena_y_avisa_lo_que_no_hizo(entorno, monkeypatch):
+    config, enviados = entorno
+    hechos = []
+
+    def falla(**kw):
+        raise ValueError("ese horario está ocupado")
+    monkeypatch.setitem(A.ACCIONES, "a1", (None, lambda: hechos.append(1) or {"texto": "uno"}, "x"))
+    monkeypatch.setitem(A.ACCIONES, "a2", (None, falla, "x"))
+    monkeypatch.setitem(A.ACCIONES, "a3", (None, lambda: hechos.append(3) or {"texto": "tres"}, "x"))
+    A.proponer("555", A._agrupar([{"nombre": n, "args": {}, "resumen": r}
+                                  for n, r in (("a1", "Primera"), ("a2", "Segunda"), ("a3", "Tercera"))]))
+    res = A.resolver_pendiente("555", True)
+    assert hechos == [1]
+    assert "uno" in res["texto"] and "ocupado" in res["texto"] and "no hice Tercera" in res["texto"]
+
+
+def test_tope_de_acciones_por_mensaje():
+    monkeypatch_acc = {"resumen": "x"}
+    A.ACCIONES["_prueba"] = (lambda: dict(monkeypatch_acc), None, "x")
+    try:
+        pasos = iter([{"accion": "herramienta", "nombre": "_prueba", "args": {}}] * (A.MAX_ACCIONES + 1)
+                     + [{"accion": "responder", "texto": "ok"}])
+        vistos, props = [], []
+
+        def llm(m):
+            vistos.append(m[-1]["content"])
+            return next(pasos)
+        A.pensar("hacé muchas cosas", llm=llm, propuestas=props, chat_id="555")
+        assert len(props) == A.MAX_ACCIONES and "Ya hay" in vistos[-1]
+    finally:
+        A.ACCIONES.pop("_prueba", None)
+
+
+def test_usa_claude_si_hay_clave_y_si_falla_sigue_con_groq(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "clave-de-prueba")
+    monkeypatch.setattr(A, "_claude_json", lambda m: {"accion": "responder", "texto": "claude"})
+    assert A._llm_json([{"role": "user", "content": "hola"}])["texto"] == "claude"
+
+    def caido(m):
+        raise RuntimeError("sin red")
+    monkeypatch.setattr(A, "_claude_json", caido)
+    import llm_client
+    monkeypatch.setattr(llm_client, "groq_chat", lambda *a, **k: ('{"accion": "responder", "texto": "groq"}', "m"))
+    assert A._llm_json([{"role": "user", "content": "hola"}])["texto"] == "groq"

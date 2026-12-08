@@ -6,13 +6,70 @@
       "numero": "1",
       "nombre": "Técnica de Le Huche",
       "area": "corporal",
-      "bank_id": "le_huche"
+      "bank_id": "le_huche",
+      "guia": {
+        "repeticiones_sugeridas": 7,
+        "consigna": "Sentado cómodo. Una vuelta por segmento, en este orden: brazo derecho, pierna derecha, pierna izquierda, brazo izquierdo, hombro izquierdo, cabeza, hombro derecho.",
+        "pasos": [
+          {
+            "tipo": "inhala",
+            "segundos": 4,
+            "texto": "Inspirá suave por la boca, con «f»"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 5,
+            "texto": "Exhalá suave con «sh»"
+          },
+          {
+            "tipo": "accion",
+            "segundos": 3,
+            "texto": "Sin respirar, contraé solo el segmento que toca"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 4,
+            "texto": "Relajá y sentí la diferencia"
+          }
+        ]
+      }
     },
     {
       "numero": "2",
       "nombre": "Técnica del Shiatzu",
       "area": "corporal",
-      "bank_id": "shiatsu_cabeza"
+      "bank_id": "shiatsu_cabeza",
+      "guia": {
+        "repeticiones_sugeridas": 1,
+        "consigna": "Sentado derecho. Con los dedos mayor e índice: presión y rotación, 5 veces hacia cada lado en cada punto.",
+        "pasos": [
+          {
+            "tipo": "accion",
+            "segundos": 15,
+            "texto": "Vértex (coronilla)"
+          },
+          {
+            "tipo": "accion",
+            "segundos": 15,
+            "texto": "Sienes"
+          },
+          {
+            "tipo": "accion",
+            "segundos": 20,
+            "texto": "Los 4 puntos cardinales de los labios"
+          },
+          {
+            "tipo": "accion",
+            "segundos": 15,
+            "texto": "Cuello"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 5,
+            "texto": "Soltá la mandíbula"
+          }
+        ]
+      }
     },
     {
       "numero": "3",
@@ -24,7 +81,10 @@
       "numero": "4a",
       "nombre": "Ejercicios de descenso laríngeo: masaje laríngeo lateral",
       "area": "corporal",
-      "bank_id": "masaje_laringeo"
+      "bank_id": "masaje_laringeo",
+      "guia": {
+        "repeticiones_sugeridas": 10
+      }
     },
     {
       "numero": "4b",
@@ -48,7 +108,53 @@
       "numero": "6",
       "nombre": "Ejercicios de ablandamiento y apertura de la boca",
       "area": "corporal",
-      "bank_id": "moldeado_vertical"
+      "bank_id": "moldeado_vertical",
+      "guia": {
+        "repeticiones_sugeridas": 2,
+        "consigna": "Máxima apertura vertical de la boca, respetando cada vocal, sin golpes de glotis.",
+        "pasos": [
+          {
+            "tipo": "sonido",
+            "segundos": 3,
+            "texto": "O"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 3,
+            "texto": "O – A"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 4,
+            "texto": "O – A – O"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 5,
+            "texto": "O – A – O – E"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 6,
+            "texto": "O – A – O – E – A"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 12,
+            "texto": "Encadenado: OAOEA – OAOEA – OAOEA"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 5,
+            "texto": "«¿Hola, cómo estás?» con la misma apertura"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 3,
+            "texto": "Respirá"
+          }
+        ]
+      }
     },
     {
       "numero": "7",
@@ -60,25 +166,171 @@
       "numero": "8",
       "nombre": "Respiración costal",
       "area": "respiratorio",
-      "bank_id": "expansion_costo_lateral"
+      "bank_id": "expansion_costo_lateral",
+      "guia": {
+        "repeticiones_sugeridas": 2,
+        "consigna": "De pie, piernas al ancho de la cadera, manos en las costillas flotantes (pulgar atrás). Sin subir pecho ni hombros y sin apretar la garganta al retener.",
+        "pasos": [
+          {
+            "tipo": "inhala",
+            "segundos": 4,
+            "texto": "Inspirá por nariz abriendo las costillas"
+          },
+          {
+            "tipo": "retiene",
+            "segundos": 5,
+            "texto": "Retené 5 segundos"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 5,
+            "texto": "Soltá el aire"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 4,
+            "texto": "Inspirá por nariz abriendo las costillas"
+          },
+          {
+            "tipo": "retiene",
+            "segundos": 10,
+            "texto": "Retené 10 segundos"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 5,
+            "texto": "Soltá el aire"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 4,
+            "texto": "Inspirá por nariz abriendo las costillas"
+          },
+          {
+            "tipo": "retiene",
+            "segundos": 15,
+            "texto": "Retené 15 segundos"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 5,
+            "texto": "Soltá el aire"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 4,
+            "texto": "Pausa"
+          }
+        ]
+      }
     },
     {
       "numero": "9",
       "nombre": "Respiración costo-abdominal",
       "area": "respiratorio",
-      "bank_id": "soplo_escalonado"
+      "bank_id": "soplo_escalonado",
+      "guia": {
+        "repeticiones_sugeridas": 3,
+        "consigna": "Combina el 7 y el 8. Sacá el aire con «S» lo más largo que puedas, con las costillas abiertas, y anotá los segundos (TME) en la tabla del cuadernillo.",
+        "pasos": [
+          {
+            "tipo": "inhala",
+            "segundos": 4,
+            "texto": "Inspirá por nariz abriendo costillas y panza"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 25,
+            "texto": "«S» lo más largo posible, costillas abiertas: contá los segundos"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 5,
+            "texto": "Pausa; anotá tu tiempo"
+          }
+        ]
+      }
     },
     {
       "numero": "10",
       "nombre": "Respiración dinámica para el habla",
       "area": "respiratorio",
-      "bank_id": "respiracion_dinamica"
+      "bank_id": "respiracion_dinamica",
+      "guia": {
+        "repeticiones_sugeridas": 2,
+        "consigna": "El aire siempre se toma rápido por la boca entreabierta, silencioso, a la panza. Después llevalo a la vida diaria: caminando, manejando y hablando como siempre.",
+        "pasos": [
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido por la boca, a la panza"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 2,
+            "texto": "«sh» en 1 tiempo"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido y silencioso"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 3,
+            "texto": "«sh – sh» en 2 tiempos"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido y silencioso"
+          },
+          {
+            "tipo": "exhala",
+            "segundos": 4,
+            "texto": "«sh – sh – sh» en 3 tiempos"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 4,
+            "texto": "Igual con vocal: «a – a – a», sin golpe"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 2,
+            "texto": "«Enero»"
+          },
+          {
+            "tipo": "inhala",
+            "segundos": 1,
+            "texto": "Aire rápido"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 4,
+            "texto": "«Enero – Febrero» (sumá un mes por vuelta)"
+          }
+        ]
+      }
     },
     {
       "numero": "11",
       "nombre": "Glissandos ascendentes",
       "area": "vocalizaciones",
-      "bank_id": "tubo_agua"
+      "bank_id": "tubo_agua",
+      "guia": {
+        "consigna": "Glissando ascendente sobre /u/ o /m/: deslizá de grave a agudo sin quiebres; volvé sin esfuerzo."
+      }
     },
     {
       "numero": "12",
@@ -183,13 +435,41 @@
       "numero": "Rutina",
       "nombre": "Rutina de calentamiento",
       "area": "rutinas",
-      "bank_id": "calentamiento"
+      "bank_id": "calentamiento",
+      "guia": {
+        "consigna": "Media hora antes de la actividad vocal exigente. Volumen cómodo."
+      }
     },
     {
       "numero": "Rutina",
       "nombre": "Rutina de enfriamiento",
       "area": "rutinas",
-      "bank_id": "enfriamiento"
+      "bank_id": "enfriamiento",
+      "guia": {
+        "consigna": "Después de usar mucho la voz. Todo suave.",
+        "pasos": [
+          {
+            "tipo": "accion",
+            "segundos": 20,
+            "texto": "Masaje laríngeo suave, de arriba hacia abajo"
+          },
+          {
+            "tipo": "accion",
+            "segundos": 15,
+            "texto": "Descenso laríngeo: bostezo lento, laringe baja"
+          },
+          {
+            "tipo": "sonido",
+            "segundos": 15,
+            "texto": "Glissandos descendentes con bostezo, de agudo a grave"
+          },
+          {
+            "tipo": "descanso",
+            "segundos": 10,
+            "texto": "Silencio y respiración tranquila"
+          }
+        ]
+      }
     }
   ],
   "secciones": {

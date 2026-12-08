@@ -9,6 +9,7 @@ import ZoomEmbedded from './ZoomEmbedded';
 import { useClinical } from './ClinicalContext';
 import { useAuth } from './AuthContext';
 import { firmaProfesional } from './clinicalUtils';
+import { tocarNota } from '../utils/tocarNota';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -215,7 +216,13 @@ function PitchMini({ onConfirmF0 }: { onConfirmF0: (f0: number) => void }) {
 function MiniKeys({ freq }: { freq: number | null }) {
   const whites = [0, 2, 4, 5, 7, 9, 11];
   const midi = freq ? Math.round(69 + 12 * Math.log2(freq / 440)) : -1;
-  const keys = [];
+  const [tocada, setTocada] = useState<number | null>(null);
+  const tocar = (m: number) => {
+    tocarNota(m);
+    setTocada(m);
+    window.setTimeout(() => setTocada(t => (t === m ? null : t)), 300);
+  };
+  const keys: { m: number; black: boolean }[] = [];
   for (let m = 36; m <= 84; m++) {
     const pc = ((m % 12) + 12) % 12;
     keys.push({ m, black: !whites.includes(pc) });
@@ -223,19 +230,25 @@ function MiniKeys({ freq }: { freq: number | null }) {
   return (
     <div className="relative h-10 flex rounded overflow-hidden border border-slate-700">
       {keys.filter(k => !k.black).map(k => (
-        <div
+        <button
+          type="button"
           key={k.m}
-          className={`flex-1 border-r border-slate-700 last:border-r-0 ${k.m === midi ? 'bg-emerald-400' : 'bg-slate-200'}`}
+          onPointerDown={(e) => { e.preventDefault(); tocar(k.m); }}
+          aria-label={`Tocar nota ${k.m}`}
+          className={`flex-1 border-r border-slate-700 last:border-r-0 cursor-pointer touch-none ${tocada === k.m ? 'bg-indigo-300' : k.m === midi ? 'bg-emerald-400' : 'bg-slate-200 hover:bg-white'}`}
         />
       ))}
       {keys.filter(k => k.black).map(k => {
         const wi = keys.filter(x => !x.black && x.m < k.m).length;
         const totalW = keys.filter(x => !x.black).length;
         return (
-          <div
+          <button
+            type="button"
             key={k.m}
+            onPointerDown={(e) => { e.preventDefault(); tocar(k.m); }}
+            aria-label={`Tocar nota ${k.m}`}
             style={{ left: `${(wi / totalW) * 100}%`, width: `${(0.6 / totalW) * 100}%` }}
-            className={`absolute top-0 h-[60%] -translate-x-1/2 rounded-b ${k.m === midi ? 'bg-emerald-500' : 'bg-slate-900 border border-slate-700'}`}
+            className={`absolute top-0 h-[60%] -translate-x-1/2 rounded-b cursor-pointer touch-none ${tocada === k.m ? 'bg-indigo-500' : k.m === midi ? 'bg-emerald-500' : 'bg-slate-900 border border-slate-700'}`}
           />
         );
       })}

@@ -14,6 +14,15 @@ Fase 2:
 - Avisos proactivos: agenda de Fonoar importada y repaso del día de
   atención (07:30, lo dispara GitHub Actions).
 
+Fase 3 (secretario confiable):
+- La charla, la acción pendiente y el archivo recién mandado se guardan en
+  asistente_config: sobreviven a los reinicios de Render.
+- Varias acciones en un mensaje («pasala al jueves y anotale…»): se
+  preparan todas y se confirman con un solo botón; si una falla, frena y
+  avisa qué no hizo.
+- Modelo: Claude (ANTHROPIC_API_KEY; ASISTENTE_MODELO, por defecto
+  claude-opus-5-5) si está configurado; si no o si falla, Groq y Gemini.
+
 Activación (desde la app, sin tocar variables salvo TELEGRAM_BOT_TOKEN):
 POST /api/asistente/activar conecta el webhook de Telegram con este
 servidor y devuelve un enlace t.me/<bot>?start=<código>; al tocarlo, el
@@ -43,10 +52,13 @@ router = APIRouter()
 
 from fechas import ZONA, a_ar, dia_ar, largo, resolver_fecha, resolver_hora, iso_ar, txt as _txt_fecha
 NOMBRE = "Asistente del Consultorio de Voz"
-MAX_PASOS = 6
+MAX_PASOS = 10
+MAX_ACCIONES = 4    # acciones que se pueden pedir juntas en un mensaje
+MAX_HIST = 16       # mensajes de memoria por chat
 MAX_AUDIO_BYTES = 20 * 1024 * 1024  # límite de descarga de la Bot API
 _PENDIENTES: dict = {}         # chat_id → acción propuesta esperando confirmación
 _HISTORIAL: dict = {}          # chat_id → deque de mensajes (memoria corta)
+_ADJUNTOS: dict = {}           # chat_id → {file_id, clase, mime, nombre, vence}
 _UPDATES_VISTOS: deque = deque(maxlen=200)
 _CACHE_CONFIG: dict = {}
 
@@ -89,6 +101,63 @@ def config_guardar(clave: str, valor) -> bool:
 
 def chat_vinculado() -> str:
     return str(config_leer("chat_id") or os.environ.get("TELEGRAM_NOTIFY_CHAT_ID", "") or "").strip()
+
+
+# ─── Estado de cada chat (memoria, acción pendiente, archivo en mano) ───
+# Se guarda en asistente_config además de en memoria: Render reinicia o duerme
+# el servidor y antes se perdía la charla, la confirmación pendiente
+# («Esa acción ya no está pendiente») y el archivo recién mandado.
+
+def _clave_chat(chat_id: str, que: str) -> str:
+    return f"chat:{chat_id}:{que}"
+
+
+def _hist(chat_id: str) -> deque:
+    if chat_id not in _HISTORIAL:
+        guardado = config_leer(_clave_chat(chat_id, "hist")) or []
+        _HISTORIAL[chat_id] = deque([m for m in guardado if isinstance(m, dict) and m.get("role")],
+                                    maxlen=MAX_HIST)
+    return _HISTORIAL[chat_id]
+
+
+def _hist_agregar(chat_id: str, *mensajes: dict) -> None:
+    h = _hist(chat_id)
+    for m in mensajes:
+        h.append({"role": m["role"], "content": str(m["content"])[:3000]})
+    config_guardar(_clave_chat(chat_id, "hist"), list(h))
+
+
+def _pend(chat_id: str):
+    if chat_id not in _PENDIENTES:
+        guardado = config_leer(_clave_chat(chat_id, "pend")) or {}
+        if guardado:
+            _PENDIENTES[chat_id] = guardado
+    return _PENDIENTES.get(chat_id)
+
+
+def _pend_poner(chat_id: str, valor) -> None:
+    if valor:
+        _PENDIENTES[chat_id] = valor
+    else:
+        _PENDIENTES.pop(chat_id, None)
+    config_guardar(_clave_chat(chat_id, "pend"), valor or {})
+
+
+def _adj(chat_id: str):
+    if chat_id not in _ADJUNTOS:
+        guardado = config_leer(_clave_chat(chat_id, "adj")) or {}
+        if guardado:
+            _ADJUNTOS[chat_id] = guardado
+    a = _ADJUNTOS.get(chat_id)
+    return a if a and a.get("vence", 0) > time.time() else None
+
+
+def _adj_poner(chat_id: str, valor) -> None:
+    if valor:
+        _ADJUNTOS[chat_id] = valor
+    else:
+        _ADJUNTOS.pop(chat_id, None)
+    config_guardar(_clave_chat(chat_id, "adj"), valor or {})
 
 
 # ─── Telegram ──────────────────────────────────────────────────────────
@@ -627,7 +696,6 @@ def e_sala(paciente_id: str, modo: str = "habla") -> dict:
 # El adjunto queda "en mano" 30 minutos; el modelo decide qué hacer (archivarlo
 # en la ficha o analizar la voz) y la acción se confirma con botón.
 
-_ADJUNTOS: dict = {}           # chat_id → {file_id, clase, mime, nombre, vence}
 TIPO_ARCHIVO = {"foto": "foto", "documento": "documento", "audio": "audio", "video": "video"}
 
 
@@ -659,8 +727,8 @@ def adjunto_de(msg: dict):
 
 
 def _adjunto(chat_id: str) -> dict:
-    a = _ADJUNTOS.get(chat_id)
-    if not a or a["vence"] < time.time():
+    a = _adj(chat_id)
+    if not a:
         raise ValueError("No hay ningún archivo pendiente: mandalo de nuevo.")
     return a
 
@@ -707,7 +775,7 @@ def e_archivar(paciente_id: str, tipo: str = "", titulo: str = "", origen: str =
             os.unlink(ruta)
         except Exception:
             pass
-    _ADJUNTOS.pop(chat_id, None)
+    _adj_poner(chat_id, None)
     if isinstance(r, dict) and r.get("ok"):
         url = (r.get("archivo") or {}).get("drive_url")
         extra = f" Sumé {r['imagenes_extraidas']} imágenes a la galería." if r.get("imagenes_extraidas") else ""
@@ -763,7 +831,7 @@ def e_analizar(paciente_id: str, chat_id: str = "") -> dict:
     from api_clinica import guardar_analisis
     _llamar(guardar_analisis(paciente_id=paciente_id, evaluacion_id="", metrics_json=json.dumps(metricas),
                              cross_check_json="{}", charts_json="{}", modo="telegram"))
-    _ADJUNTOS.pop(chat_id, None)
+    _adj_poner(chat_id, None)
     audio = m.get("audio") or {}
     aviso = ""
     if audio.get("issues"):
@@ -876,7 +944,12 @@ def _sistema() -> str:
         "- No diagnostiques: describí lo que muestran los datos (ej. «la F0 subió 2 semitonos») y, si "
         "corresponde, sugerí qué revisar.\n"
         "- Para cambiar datos usá una ACCIÓN: queda propuesta y Matías la confirma con un botón. Antes, "
-        "conseguí los ids reales (buscar_paciente / agenda). Una acción por mensaje.\n"
+        "conseguí los ids reales (buscar_paciente / agenda). Si en un mensaje pide varias cosas, preparalas "
+        f"todas (hasta {MAX_ACCIONES}), una llamada por acción: se confirman juntas con un solo botón.\n"
+        "- Trabajá como un secretario que entiende a la primera: Matías habla suelto ('pasá a Juan al jueves', "
+        "'cancelá lo de la tarde', 'anotale que trajo el informe'). Deducí lo que puedas de la agenda y de la "
+        "charla (por ejemplo 'el de las 18' = el turno de esa hora; 'a ella' = la paciente de la que venían "
+        "hablando) y preguntá solo lo que de verdad falta, todo en una sola pregunta.\n"
         "- Lo que no está en la lista (borrar pacientes, editar fichas, cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
         "- Si hay varios pacientes o turnos posibles, preguntá cuál.\n\n"
@@ -887,9 +960,35 @@ def _sistema() -> str:
     )
 
 
+def _claude_json(mensajes: list) -> dict:
+    """Claude (si hay ANTHROPIC_API_KEY): entiende mejor órdenes sueltas y encadenadas."""
+    import anthropic
+    sistema = "\n\n".join(m["content"] for m in mensajes if m["role"] == "system")
+    charla = [{"role": m["role"], "content": m["content"]} for m in mensajes if m["role"] in ("user", "assistant")]
+    cliente = anthropic.Anthropic(timeout=90.0, max_retries=1)
+    resp = cliente.beta.messages.create(
+        model=os.environ.get("ASISTENTE_MODELO", "claude-opus-5-5"),
+        max_tokens=16000,
+        system=sistema,
+        messages=charla,
+        output_config={"effort": os.environ.get("ASISTENTE_ESFUERZO", "medium")},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+    )
+    if resp.stop_reason == "refusal":
+        raise RuntimeError("el modelo no quiso responder")
+    texto = "".join(b.text for b in resp.content if b.type == "text")
+    return json.loads(re.search(r"\{.*\}", texto, re.DOTALL).group(0))
+
+
 def _llm_json(mensajes: list) -> dict:
-    """JSON del primer proveedor que responda (Groq, luego Gemini)."""
+    """JSON del primer proveedor que responda (Claude si está configurado, Groq, Gemini)."""
     errores = []
+    if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        try:
+            return _claude_json(mensajes)
+        except Exception as e:
+            errores.append(f"claude: {str(e)[:120]}")
     try:
         from llm_client import groq_chat
         txt, _m = groq_chat(mensajes, temperature=0.2, max_tokens=1800,
@@ -931,8 +1030,9 @@ def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = N
             if nombre in ACCIONES:
                 if propuestas is None:
                     resultado = {"error": "Las acciones solo se pueden proponer desde el chat."}
-                elif propuestas:
-                    resultado = {"error": "Ya hay una acción propuesta en este mensaje; respondé."}
+                elif len(propuestas) >= MAX_ACCIONES:
+                    resultado = {"error": f"Ya hay {MAX_ACCIONES} acciones preparadas en este mensaje; respondé "
+                                          "y el resto lo pide en otro mensaje."}
                 else:
                     import inspect
                     args = {k: v for k, v in args.items() if k != "chat_id"}
@@ -945,7 +1045,8 @@ def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = N
                     if "resumen" in resultado:
                         propuestas.append({"nombre": nombre, "args": args, "resumen": resultado["resumen"]})
                         resultado = {"propuesta": resultado["resumen"], "estado": (
-                            "Preparada; se ejecuta cuando Matías toque Confirmar. Respondé con una frase breve "
+                            f"Preparada ({len(propuestas)} en este mensaje); se ejecuta cuando Matías toque "
+                            "Confirmar. Si pidió algo más, preparalo; si no, respondé con una frase breve "
                             "(el detalle y los botones se muestran aparte).")}
             else:
                 try:
@@ -958,60 +1059,82 @@ def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = N
         mensajes.append({"role": "user", "content":
                          "Formato inválido. Respondé solo con el JSON pedido (herramienta o responder)."})
     if propuestas:
-        return "Te dejo la acción lista para confirmar."
+        return "Te dejo lo pedido listo para confirmar."
     return "Me trabé buscando esa información. ¿Me lo preguntás de otra forma?"
 
 
 def conversar(chat_id: str, texto: str) -> dict:
     """Respuesta para el chat: {"texto", "propuesta"?}."""
-    hist = _HISTORIAL.setdefault(chat_id, deque(maxlen=12))
     propuestas: list = []
     try:
-        respuesta = pensar(texto, list(hist), propuestas=propuestas, chat_id=chat_id)
+        respuesta = pensar(texto, list(_hist(chat_id)), propuestas=propuestas, chat_id=chat_id)
     except Exception as e:
         traceback.print_exc()
         respuesta = f"Ahora no puedo consultar el modelo ({str(e)[:120]}). Probá en un rato."
-    hist.append({"role": "user", "content": texto})
-    hist.append({"role": "assistant", "content": json.dumps({"accion": "responder", "texto": respuesta},
-                                                           ensure_ascii=False)})
+    _hist_agregar(chat_id, {"role": "user", "content": texto},
+                  {"role": "assistant", "content": json.dumps({"accion": "responder", "texto": respuesta},
+                                                              ensure_ascii=False)})
     out = {"texto": respuesta}
     if propuestas:
-        out["propuesta"] = propuestas[0]
+        out["propuesta"] = _agrupar(propuestas)
     return out
+
+
+def _agrupar(propuestas: list) -> dict:
+    """Una o varias acciones preparadas → una sola propuesta para confirmar."""
+    if len(propuestas) == 1:
+        return dict(propuestas[0], acciones=[propuestas[0]])
+    resumen = "\n".join(f"{i}. {p['resumen']}" for i, p in enumerate(propuestas, 1))
+    return {"acciones": propuestas, "resumen": f"Son {len(propuestas)} cosas:\n{resumen}"}
 
 
 def proponer(chat_id: str, propuesta: dict, texto: str = "") -> None:
     """Guarda la acción y muestra el detalle con botones Confirmar/Cancelar."""
     pid = secrets.token_hex(3)
-    _PENDIENTES[chat_id] = dict(propuesta, id=pid, vence=time.time() + 900)
+    acciones = [{"nombre": a["nombre"], "args": a.get("args") or {}, "resumen": a.get("resumen", "")}
+                for a in (propuesta.get("acciones") or [propuesta])]
+    _pend_poner(chat_id, {"id": pid, "vence": time.time() + 1800, "resumen": propuesta["resumen"],
+                          "acciones": acciones})
     cuerpo = (texto.strip() + "\n\n" if texto.strip() else "") + f"📝 {propuesta['resumen']}"
     _tg("sendMessage", {"chat_id": chat_id, "text": cuerpo[:3900], "disable_web_page_preview": True,
                         "reply_markup": {"inline_keyboard": [[
-                            {"text": "✅ Confirmar", "callback_data": f"ok:{pid}"},
+                            {"text": "✅ Confirmar" if len(acciones) == 1 else f"✅ Confirmar las {len(acciones)}", "callback_data": f"ok:{pid}"},
                             {"text": "✖️ Cancelar", "callback_data": f"no:{pid}"}]]}})
 
 
 def resolver_pendiente(chat_id: str, confirmar: bool, pid: str = "") -> dict:
     """Ejecuta o descarta la acción pendiente. Devuelve {"texto", "botones"?}."""
-    pend = _PENDIENTES.get(chat_id)
-    if not pend or (pid and pend["id"] != pid):
+    pend = _pend(chat_id)
+    if not pend or (pid and pend.get("id") != pid):
         return {"texto": "Esa acción ya no está pendiente."}
-    _PENDIENTES.pop(chat_id, None)
-    if pend["vence"] < time.time():
-        return {"texto": "La propuesta venció (15 min). Pedímela de nuevo."}
+    _pend_poner(chat_id, None)
+    if pend.get("vence", 0) < time.time():
+        return {"texto": "La propuesta venció (30 min). Pedímela de nuevo."}
     if not confirmar:
         return {"texto": "Cancelado, no cambié nada."}
-    try:
-        res = ACCIONES[pend["nombre"]][1](**pend["args"])
-    except Exception as e:
-        traceback.print_exc()
-        detalle = getattr(e, "detail", None) or str(e)
-        return {"texto": f"No se pudo: {str(detalle)[:300]}"}
-    hist = _HISTORIAL.setdefault(chat_id, deque(maxlen=12))
-    hist.append({"role": "user", "content": f"(confirmó: {pend['resumen'][:300]})"})
-    hist.append({"role": "assistant", "content": json.dumps({"accion": "responder", "texto": res.get("texto", "")},
-                                                           ensure_ascii=False)})
-    return res
+    acciones = pend.get("acciones") or [{"nombre": pend.get("nombre"), "args": pend.get("args") or {},
+                                         "resumen": pend.get("resumen", "")}]
+    textos, botones = [], []
+    for i, acc in enumerate(acciones):
+        try:
+            res = ACCIONES[acc["nombre"]][1](**acc["args"])
+        except Exception as e:
+            traceback.print_exc()
+            detalle = str(getattr(e, "detail", None) or e)[:300]
+            falla = f"No se pudo: {detalle}" if len(acciones) == 1 else f"❌ {acc['resumen']}: {detalle}"
+            textos.append(falla)
+            if i + 1 < len(acciones):
+                textos.append("Frené ahí: no hice " + "; ".join(a["resumen"] for a in acciones[i + 1:]) + ".")
+            break
+        textos.append(res.get("texto", ""))
+        botones += res.get("botones") or []
+    out = {"texto": "\n\n".join(t for t in textos if t) or "Listo."}
+    if botones:
+        out["botones"] = botones
+    _hist_agregar(chat_id, {"role": "user", "content": f"(confirmó: {pend.get('resumen', '')[:600]})"},
+                  {"role": "assistant", "content": json.dumps({"accion": "responder", "texto": out["texto"]},
+                                                              ensure_ascii=False)})
+    return out
 
 
 # ─── Notas de voz ──────────────────────────────────────────────────────
@@ -1320,7 +1443,7 @@ def _procesar_update(update: dict) -> None:
     # Archivos (fotos, PDF, audios de pacientes, videos): quedan en mano y se pregunta qué hacer.
     adj = adjunto_de(msg)
     if adj:
-        _ADJUNTOS[chat_id] = dict(adj, vence=time.time() + 1800)
+        _adj_poner(chat_id, dict(adj, vence=time.time() + 3600))
         leyenda = (msg.get("caption") or "").strip()
         if not leyenda:
             que = ("archivarlo en su ficha o analizar la voz (si es una /a/ sostenida)" if adj["clase"] == "audio"
@@ -1350,7 +1473,7 @@ def _procesar_update(update: dict) -> None:
 
     # Confirmación escrita o hablada de una acción pendiente.
     corto = _norm(texto).strip(" .!¡¿?")
-    if chat_id in _PENDIENTES and (corto in {_norm(x) for x in SI} or corto in {_norm(x) for x in NO}):
+    if _pend(chat_id) and (corto in {_norm(x) for x in SI} or corto in {_norm(x) for x in NO}):
         _responder(chat_id, resolver_pendiente(chat_id, corto in {_norm(x) for x in SI}))
         return
 
@@ -1359,9 +1482,8 @@ def _procesar_update(update: dict) -> None:
         enviar(rapido, chat_id)
         return
     _tg("sendChatAction", {"chat_id": chat_id, "action": "typing"})
-    pend = _ADJUNTOS.get(chat_id)
-    prefijo = (f"(adjunto pendiente: {pend['clase']} «{pend['nombre']}») "
-               if pend and pend["vence"] > time.time() else "")
+    pend = _adj(chat_id)
+    prefijo = f"(adjunto pendiente: {pend['clase']} «{pend['nombre']}») " if pend else ""
     _responder(chat_id, conversar(chat_id, prefijo + ("(nota de voz) " if de_voz else "") + texto))
 
 

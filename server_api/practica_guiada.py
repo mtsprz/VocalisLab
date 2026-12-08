@@ -70,8 +70,19 @@ GUIA_POR_EJERCICIO = {
                         "consigna": "Tubo en el aire: sonido continuo y parejo."},
     "fricativas_sonoras": {"medida": "flujo", "guia": "sostenida", "duracion_objetivo_s": 8, "modelo": "sin_modelo",
                            "consigna": "/v/ o /z/ sostenida, sonido parejo."},
-    "respiracion_dinamica": {"medida": "flujo", "guia": "sostenida", "duracion_objetivo_s": 6, "modelo": "sin_modelo",
-                             "consigna": "/sh/ largo y parejo, sin cortar el aire."},
+    # Respiración dinámica para el habla: inspiración rápida y silenciosa a la panza y
+    # /sh/ cortado en 1, 2 y 3 tiempos (no un /sh/ largo y parejo).
+    "respiracion_dinamica": {"medida": "pasos", "guia": "sostenida", "modelo": "sin_modelo", "repeticiones_sugeridas": 3,
+                             "consigna": "Aire rápido y silencioso a la panza, sin subir los hombros; "
+                                         "después «sh» cortado en tiempos.",
+                             "pasos": [
+                                 {"tipo": "inhala", "segundos": 1, "texto": "Tomá aire rápido por la boca, a la panza"},
+                                 {"tipo": "exhala", "segundos": 2, "texto": "«sh» en 1 tiempo"},
+                                 {"tipo": "inhala", "segundos": 1, "texto": "Aire rápido y silencioso"},
+                                 {"tipo": "exhala", "segundos": 3, "texto": "«sh – sh» en 2 tiempos"},
+                                 {"tipo": "inhala", "segundos": 1, "texto": "Aire rápido y silencioso"},
+                                 {"tipo": "exhala", "segundos": 4, "texto": "«sh – sh – sh» en 3 tiempos"},
+                                 {"tipo": "descanso", "segundos": 3, "texto": "Pausa, hombros sueltos"}]},
     "oclusion_nasal": {"medida": "sostenido", "guia": "sostenida", "duracion_objetivo_s": 8, "modelo": "sin_modelo", "con_tono": False,
                        "consigna": "/m/ sostenida en tu tono cómodo, abrí a vocal al final."},
     "vocales_cerradas": {"medida": "sostenido", "guia": "sostenida", "duracion_objetivo_s": 8, "modelo": "sin_modelo", "con_tono": False,
