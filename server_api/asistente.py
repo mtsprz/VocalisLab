@@ -547,6 +547,10 @@ def _superpuestos(fecha_hora: str, duracion: int, excluir: str = "") -> list:
         tf = ti + timedelta(minutes=int(t.get("duracion_min") or 45))
         if ti < fin and inicio < tf:
             choques.append(f"{ti.astimezone(ZONA).strftime('%H:%M')} {(t.get('pacientes') or {}).get('nombre_completo')}")
+    for b in _bloqueos():
+        bi, bf = a_ar(b["inicio"]), a_ar(b["fin"])
+        if bi and bf and bi < fin and inicio < bf:
+            choques.append(f"agenda bloqueada{' (' + b['motivo'] + ')' if b.get('motivo') else ''}")
     return choques
 
 
@@ -911,6 +915,354 @@ ACCIONES = {
 }
 
 
+# ─── Agenda como secretario (fase 4) ──────────────────────────────────
+# Horario de atención y bloqueos se guardan en asistente_config (no tocan la
+# tabla de turnos): sirven para calcular huecos y avisar choques.
+
+HORARIO_DEFECTO = {str(d): ["09:00", "20:00"] for d in range(5)}   # lunes a viernes
+NOMBRES_DIA = {"lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3, "viernes": 4, "sabado": 5, "domingo": 6}
+
+
+def _horario() -> dict:
+    h = config_leer("horario_atencion")
+    return h if isinstance(h, dict) else dict(HORARIO_DEFECTO)
+
+
+def _bloqueos(futuros: bool = True) -> list:
+    lista = [b for b in (config_leer("bloqueos") or []) if isinstance(b, dict) and b.get("fin")]
+    if futuros:
+        ahora = _ahora()
+        lista = [b for b in lista if a_ar(b["fin"]) and a_ar(b["fin"]) > ahora]
+    return sorted(lista, key=lambda b: b["inicio"])
+
+
+def _minutos(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _ocupado(desde_dia, hasta_dia) -> list:
+    """(inicio, fin, etiqueta) de turnos activos y bloqueos entre dos días."""
+    filas = (_sb().table("turnos").select("id, fecha_hora, duracion_min, estado, pacientes(nombre_completo)")
+             .gte("fecha_hora", f"{desde_dia.isoformat()}T00:00:00-03:00")
+             .lte("fecha_hora", f"{hasta_dia.isoformat()}T23:59:59-03:00").execute().data or [])
+    out = []
+    for t in filas:
+        ti = a_ar(t.get("fecha_hora"))
+        if not ti or t.get("estado") == "cancelado":
+            continue
+        out.append((ti, ti + timedelta(minutes=int(t.get("duracion_min") or 45)),
+                    (t.get("pacientes") or {}).get("nombre_completo") or "turno"))
+    for b in _bloqueos(futuros=False):
+        bi, bf = a_ar(b["inicio"]), a_ar(b["fin"])
+        if bi and bf and bi.date() <= hasta_dia and bf.date() >= desde_dia:
+            out.append((bi, bf, f"bloqueado ({b.get('motivo') or 'sin motivo'})"))
+    return out
+
+
+def h_huecos(desde: str = "", hasta: str = "", duracion_min: int = 45) -> dict:
+    """Horarios libres dentro del horario de atención (hasta 14 días)."""
+    hoy = _ahora().date()
+    d = resolver_fecha(desde, hoy) if desde else hoy
+    h = resolver_fecha(hasta, hoy) if hasta else d
+    if (h - d).days > 13:
+        h = d + timedelta(days=13)
+    dur = max(15, int(duracion_min or 45))
+    ocupado = _ocupado(d, h)
+    horario = _horario()
+    dias = []
+    dia = d
+    while dia <= h:
+        rango = horario.get(str(dia.weekday()))
+        if not rango:
+            dias.append({"dia": largo(dia), "huecos": [], "nota": "no atendés ese día"})
+            dia += timedelta(days=1)
+            continue
+        ini = datetime.combine(dia, datetime.min.time(), ZONA) + timedelta(minutes=_minutos(rango[0]))
+        fin = datetime.combine(dia, datetime.min.time(), ZONA) + timedelta(minutes=_minutos(rango[1]))
+        if dia == hoy:
+            ahora = _ahora()
+            redondeo = ahora + timedelta(minutes=(15 - ahora.minute % 15) % 15)
+            ini = max(ini, redondeo.replace(second=0, microsecond=0))
+        libres, cursor = [], ini
+        for oi, of, _e in sorted(x for x in ocupado if x[0].date() <= dia <= x[1].date()):
+            if oi > cursor and (oi - cursor).total_seconds() / 60 >= dur:
+                libres.append((cursor, min(oi, fin)))
+            cursor = max(cursor, of)
+        if fin > cursor and (fin - cursor).total_seconds() / 60 >= dur:
+            libres.append((cursor, fin))
+        dias.append({"dia": largo(dia), "huecos": [f"{a:%H:%M}–{b:%H:%M}" for a, b in libres if b > a],
+                     "horario": f"{rango[0]}–{rango[1]}"})
+        dia += timedelta(days=1)
+    return {"duracion_min": dur, "dias": dias,
+            "bloqueos": [{"bloqueo_id": b["id"], "desde": _txt_fecha(b["inicio"]), "hasta": _txt_fecha(b["fin"]),
+                          "motivo": b.get("motivo")} for b in _bloqueos()]}
+
+
+def _rango_bloqueo(fecha: str, desde: str = "", hasta: str = "", fecha_hasta: str = ""):
+    hoy = _ahora().date()
+    d = resolver_fecha(fecha, hoy)
+    dh = resolver_fecha(fecha_hasta, hoy) if fecha_hasta else d
+    if dh < d:
+        raise ValueError("La fecha final es anterior a la inicial.")
+    ini = iso_ar(d, resolver_hora(desde) if desde else "00:00")
+    fin = iso_ar(dh, resolver_hora(hasta) if hasta else "23:59")
+    if a_ar(fin) <= a_ar(ini):
+        raise ValueError("El horario final tiene que ser después del inicial.")
+    return ini, fin
+
+
+def p_bloquear(fecha: str, desde: str = "", hasta: str = "", motivo: str = "", fecha_hasta: str = "") -> dict:
+    ini, fin = _rango_bloqueo(fecha, desde, hasta, fecha_hasta)
+    choques = [f"{a:%d/%m %H:%M} {e}" for a, b, e in _ocupado(a_ar(ini).date(), a_ar(fin).date())
+               if a < a_ar(fin) and a_ar(ini) < b and not e.startswith("bloqueado")]
+    aviso = f"\n⚠️ Ya hay turnos en ese rango: {', '.join(choques)} (no los cancelo; pedímelo aparte)." \
+        if choques else ""
+    cuando = (f"todo el {largo(ini)}" if not desde and not hasta and not fecha_hasta else
+              f"del {largo(ini)} {a_ar(ini):%H:%M} al {largo(fin)} {a_ar(fin):%H:%M}")
+    return {"resumen": f"Bloquear la agenda {cuando}" + (f" ({motivo})" if motivo else "") + "." + aviso}
+
+
+def e_bloquear(fecha: str, desde: str = "", hasta: str = "", motivo: str = "", fecha_hasta: str = "") -> dict:
+    ini, fin = _rango_bloqueo(fecha, desde, hasta, fecha_hasta)
+    lista = _bloqueos() + [{"id": secrets.token_hex(3), "inicio": ini, "fin": fin, "motivo": str(motivo)[:120]}]
+    config_guardar("bloqueos", lista)
+    return {"texto": "🚫 Horario bloqueado: no te propongo turnos ahí y te aviso si alguien quiere agendar."}
+
+
+def p_desbloquear(bloqueo_id: str) -> dict:
+    b = next((x for x in _bloqueos() if x["id"] == bloqueo_id), None)
+    if not b:
+        return {"error": "No existe ese bloqueo: mirá la lista con huecos_libres (campo bloqueos)."}
+    return {"resumen": f"Quitar el bloqueo del {_txt_fecha(b['inicio'])} al {_txt_fecha(b['fin'])}"
+                       + (f" ({b.get('motivo')})" if b.get("motivo") else "") + "."}
+
+
+def e_desbloquear(bloqueo_id: str) -> dict:
+    config_guardar("bloqueos", [x for x in _bloqueos() if x["id"] != bloqueo_id])
+    return {"texto": "✅ Bloqueo quitado."}
+
+
+def _dias_de(dias) -> list:
+    if isinstance(dias, str):
+        dias = re.split(r"[,\s]+y\s+|[,\s]+", dias)
+    out = []
+    for x in dias or []:
+        k = _norm(str(x)).strip()
+        if k in ("lunes a viernes", "semana", "habiles"):
+            out += [0, 1, 2, 3, 4]
+        elif k in NOMBRES_DIA:
+            out.append(NOMBRES_DIA[k])
+    return sorted(set(out))
+
+
+def p_horario(dias, desde: str = "", hasta: str = "") -> dict:
+    nums = _dias_de(dias)
+    if not nums:
+        return {"error": "No entendí los días: pasá una lista como ['lunes','miércoles']."}
+    nombres = ", ".join(DIAS[n] for n in nums)
+    if not desde and not hasta:
+        return {"resumen": f"Marcar que no atendés los {nombres}."}
+    return {"resumen": f"Horario de atención de los {nombres}: {resolver_hora(desde)} a {resolver_hora(hasta)}."}
+
+
+def e_horario(dias, desde: str = "", hasta: str = "") -> dict:
+    h = _horario()
+    for n in _dias_de(dias):
+        h[str(n)] = [resolver_hora(desde), resolver_hora(hasta)] if desde and hasta else None
+    config_guardar("horario_atencion", h)
+    return {"texto": "✅ Horario de atención actualizado."}
+
+
+def h_horario() -> dict:
+    h = _horario()
+    return {"horario": {DIAS[i]: (f"{h[str(i)][0]}–{h[str(i)][1]}" if h.get(str(i)) else "no atiende")
+                        for i in range(7)}}
+
+
+def _fechas_fijas(fecha: str, semanas: int) -> list:
+    primera = resolver_fecha(fecha, _ahora().date())
+    return [primera + timedelta(days=7 * k) for k in range(max(1, min(int(semanas or 4), 24)))]
+
+
+def p_agendar_fijo(paciente_id: str, fecha: str, hora: str, semanas: int = 4, duracion_min: int = 45,
+                   tipo: str = "terapia", modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz") -> dict:
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
+    if tipo not in TIPO_TURNO:
+        return {"error": f"tipo debe ser uno de {list(TIPO_TURNO)}"}
+    hh = resolver_hora(hora)
+    fechas = _fechas_fijas(fecha, semanas)
+    _controles_fecha(iso_ar(fechas[0], hh))
+    choques = []
+    for f in fechas:
+        c = _superpuestos(iso_ar(f, hh), int(duracion_min or 45))
+        if c:
+            choques.append(f"{f:%d/%m}: {', '.join(c)}")
+    aviso = f"\n⚠️ Se superpone: {'; '.join(choques)}" if choques else ""
+    return {"resumen": f"Turno fijo de {nombre} los {DIAS[fechas[0].weekday()]} a las {hh}, "
+                       f"{len(fechas)} semanas ({fechas[0]:%d/%m} al {fechas[-1]:%d/%m}), "
+                       f"{TIPO_TURNO[tipo]}, {str(modalidad).lower()}.{aviso}"}
+
+
+def e_agendar_fijo(paciente_id: str, fecha: str, hora: str, semanas: int = 4, duracion_min: int = 45,
+                   tipo: str = "terapia", modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz") -> dict:
+    from api_clinica import crear_turno
+    hh = resolver_hora(hora)
+    hechos = []
+    for f in _fechas_fijas(fecha, semanas):
+        _llamar(crear_turno(paciente_id=paciente_id, fecha_hora=iso_ar(f, hh), duracion_min=int(duracion_min or 45),
+                            tipo=tipo, modalidad=modalidad, motivo=motivo,
+                            notas="Turno fijo agendado desde el asistente de Telegram",
+                            user_id=_google_id() or None, sincronizar_google=bool(_google_id())))
+        hechos.append(f"{f:%d/%m}")
+    return {"texto": f"✅ {len(hechos)} turnos agendados para {_nombre_paciente(paciente_id)} a las {hh}: "
+                     f"{', '.join(hechos)}."}
+
+
+def _turno_para_evolucion(paciente_id: str, turno_id: str = ""):
+    if turno_id:
+        return _turno(turno_id)
+    hoy = _ahora().date()
+    filas = (_sb().table("turnos").select("id, fecha_hora, estado, notas, pacientes(nombre_completo)")
+             .eq("paciente_id", paciente_id)
+             .gte("fecha_hora", f"{(hoy - timedelta(days=3)).isoformat()}T00:00:00-03:00")
+             .lte("fecha_hora", f"{hoy.isoformat()}T23:59:59-03:00")
+             .order("fecha_hora", desc=True).execute().data or [])
+    filas = [t for t in filas if t.get("estado") != "cancelado"]
+    return filas[0] if filas else None
+
+
+def p_evolucion(paciente_id: str, texto: str, turno_id: str = "", marcar_realizado: bool = True) -> dict:
+    if not str(texto or "").strip():
+        return {"error": "Falta el texto de la evolución."}
+    t = _turno_para_evolucion(paciente_id, turno_id)
+    if not t:
+        return {"error": "Ese paciente no tuvo turno en los últimos 3 días: preguntá a qué turno va, "
+                         "o agendalo primero."}
+    nombre = (t.get("pacientes") or {}).get("nombre_completo") or _nombre_paciente(paciente_id)
+    extra = " y marcarlo como realizado" if marcar_realizado and t.get("estado") in ("programado", "confirmado") else ""
+    return {"resumen": f"Guardar la evolución de {nombre} en el turno del {_fecha_txt(t['fecha_hora'])}{extra}:\n"
+                       f"{str(texto).strip()[:1500]}"}
+
+
+def e_evolucion(paciente_id: str, texto: str, turno_id: str = "", marcar_realizado: bool = True) -> dict:
+    t = _turno_para_evolucion(paciente_id, turno_id)
+    previo = (t.get("notas") or "").strip()
+    sello = _ahora().strftime("%d/%m %H:%M")
+    nuevas = (previo + "\n\n" if previo else "") + f"[{sello} · Evolución] {str(texto).strip()[:3000]}"
+    cambios = {"notas": nuevas}
+    if marcar_realizado and t.get("estado") in ("programado", "confirmado"):
+        cambios["estado"] = "completado"
+    _actualizar_turno(t["id"], **cambios)
+    return {"texto": "✅ Evolución guardada en la historia" + (" y turno marcado como realizado." if "estado" in cambios else ".")}
+
+
+# ─── Aviso antes de cada turno ─────────────────────────────────────────
+
+def _ultima_evolucion(paciente_id: str, antes_de: str) -> str:
+    try:
+        filas = (_sb().table("turnos").select("fecha_hora, notas").eq("paciente_id", paciente_id)
+                 .lt("fecha_hora", antes_de).order("fecha_hora", desc=True).limit(5).execute().data or [])
+    except Exception:
+        return ""
+    for t in filas:
+        if (t.get("notas") or "").strip():
+            return f"{_fecha_txt(t['fecha_hora'])}: {t['notas'].strip()[-400:]}"
+    return ""
+
+
+def texto_previa(turno: dict, minutos: int) -> str:
+    f = h_resumen_paciente(turno["paciente_id"]) if turno.get("paciente_id") else {}
+    lineas = [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
+              + (f" ({turno['centro']})" if turno.get("centro") else "")]
+    an = f.get("anamnesis") or {}
+    if an.get("motivo") or an.get("diagnostico_orl"):
+        lineas.append(f"• Motivo: {an.get('motivo') or '—'} · ORL: {an.get('diagnostico_orl') or '—'}")
+    else:
+        lineas.append("• Sin anamnesis cargada")
+    ev = f.get("ultima_evaluacion") or {}
+    if ev:
+        lineas.append(f"• Última evaluación {ev.get('fecha') or ''}: VHI-10 {ev.get('vhi10_score') if ev.get('vhi10_score') is not None else '—'}"
+                      f", TMF /a/ {ev.get('tme_o') or '—'} s, s/z {ev.get('indice_so') or '—'}")
+    ac = f.get("ultimo_analisis_acustico") or {}
+    if ac:
+        f0 = ac.get("f0_mean_hz") or ac.get("f0_mean")
+        lineas.append(f"• Acústica {ac.get('fecha') or ''}: F0 {f0 or '—'} Hz, jitter {ac.get('jitter_local_pct') or '—'} %, "
+                      f"HNR {ac.get('hnr_db') or '—'} dB, AVQI {ac.get('avqi') or '—'}")
+    f0c = f.get("f0_conversacional") or []
+    if f0c:
+        lineas.append("• F0 al hablar: " + " → ".join(f"{x['mediana_hz']:.0f}" for x in f0c[-4:]) + " Hz")
+    tur = f.get("turnos") or {}
+    if tur:
+        lineas.append(f"• Sesiones previas: {tur.get('pasados', 0)}")
+    evo = _ultima_evolucion(turno["paciente_id"], turno.get("fecha_hora") or _ahora().isoformat()) \
+        if turno.get("paciente_id") else ""
+    if evo:
+        lineas.append(f"• Última nota ({evo})")
+    try:
+        pr = h_practica_paciente(turno["paciente_id"])
+        ad = pr.get("adherencia_14_dias") or {}
+        if pr.get("tiene_rutina"):
+            lineas.append(f"• Práctica en casa: {ad.get('dias_con_practica', 0)} de 14 días"
+                          + (f", última {pr['ultima_practica']}" if pr.get("ultima_practica") else ""))
+    except Exception:
+        pass
+    return "\n".join(lineas)
+
+
+def previas_pendientes(margen_min: int = 40) -> list:
+    """Turnos que empiezan en los próximos `margen_min` minutos y todavía no se avisaron."""
+    ahora = _ahora()
+    ag = h_agenda(ahora.date().isoformat(), ahora.date().isoformat())
+    _CACHE_CONFIG.pop("previas_enviadas", None)
+    enviadas = config_leer("previas_enviadas") or {}
+    ya = set(enviadas.get(ahora.date().isoformat(), []))
+    salida = []
+    for t in ag["turnos"]:
+        if t.get("estado") == "cancelado" or t["turno_id"] in ya:
+            continue
+        ti = a_ar(f"{ahora.date().isoformat()}T{t['cuando'][-5:]}:00-03:00")
+        falta = (ti - ahora).total_seconds() / 60
+        if 0 <= falta <= margen_min:
+            t["fecha_hora"] = ti.isoformat()
+            salida.append((t, int(round(falta))))
+    return salida
+
+
+def marcar_previa(turno_id: str) -> None:
+    hoy = _ahora().date().isoformat()
+    enviadas = config_leer("previas_enviadas") or {}
+    config_guardar("previas_enviadas", {hoy: list(set(enviadas.get(hoy, [])) | {turno_id})})
+
+
+HERRAMIENTAS.update({
+    "huecos_libres": (h_huecos, "Horarios libres de la agenda según el horario de atención, turnos y bloqueos "
+                                "(también lista los bloqueos con su bloqueo_id). args: {desde?, hasta?: como "
+                                "los dijo Matías, duracion_min?: 45}"),
+    "horario_atencion": (h_horario, "Días y horas en que atiende Matías. args: {}"),
+})
+ACCIONES.update({
+    "bloquear_horario": (p_bloquear, e_bloquear,
+                         "Bloquea la agenda (vacaciones, congreso, trámite). args: {fecha, desde?: hora, hasta?: "
+                         "hora, fecha_hasta?: para varios días, motivo?}. Sin horas = el día entero."),
+    "quitar_bloqueo": (p_desbloquear, e_desbloquear, "Quita un bloqueo. args: {bloqueo_id} (de huecos_libres)."),
+    "fijar_horario": (p_horario, e_horario,
+                      "Cambia el horario de atención. args: {dias: lista ('lunes','miércoles' o 'lunes a viernes'), "
+                      "desde?, hasta?}. Sin horas = no atiende esos días."),
+    "agendar_fijo": (p_agendar_fijo, e_agendar_fijo,
+                     "Turno fijo semanal: agenda el mismo día y hora varias semanas. args: {paciente_id, fecha: "
+                     "primera fecha como la dijo Matías, hora, semanas?: 4 (máx. 24), duracion_min?, tipo?, "
+                     "modalidad?, motivo?}"),
+    "registrar_evolucion": (p_evolucion, e_evolucion,
+                            "Guarda la evolución de la sesión (lo que Matías dicta al terminar) en el turno de hoy "
+                            "o de los últimos 3 días y lo marca realizado. args: {paciente_id, texto, turno_id?, "
+                            "marcar_realizado?: true}. Ordená el dictado sin inventar, con estas líneas si hay "
+                            "datos: «Trabajado:», «Respuesta:», «Indicaciones para casa:», «Próxima sesión:»."),
+})
+
+
 # ─── Cerebro ───────────────────────────────────────────────────────────
 
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -950,6 +1302,8 @@ def _sistema() -> str:
         "'cancelá lo de la tarde', 'anotale que trajo el informe'). Deducí lo que puedas de la agenda y de la "
         "charla (por ejemplo 'el de las 18' = el turno de esa hora; 'a ella' = la paciente de la que venían "
         "hablando) y preguntá solo lo que de verdad falta, todo en una sola pregunta.\n"
+        "- Para ofrecer horarios o ver si hay lugar usá huecos_libres. Si Matías cuenta cómo le fue en una "
+        "sesión (o dicta la evolución), usá registrar_evolucion con el texto ordenado.\n"
         "- Lo que no está en la lista (borrar pacientes, editar fichas, cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
         "- Si hay varios pacientes o turnos posibles, preguntá cuál.\n\n"
@@ -1213,14 +1567,20 @@ AYUDA = (
     "HNR, CPPS y AVQI, guardado en su ficha.\n"
     "• Pacientes nuevos: «cargá a Ana Gómez, IOMA, docente, viene por Fonoar».\n"
     "• Acciones (con confirmación): agendar, reprogramar, cancelar o marcar turnos realizados, "
-    "anotar en un turno, mandar la autoevaluación, abrir una sala virtual.\n\n"
-    "Comandos: /hoy /manana /semana /pendientes /repaso /ayuda"
+    "anotar en un turno, mandar la autoevaluación, abrir una sala virtual. Varias juntas en un mensaje.\n"
+    "• Agenda: «¿qué huecos tengo el jueves?», «bloqueá del 2 al 9 de enero, vacaciones», "
+    "«a Juan dejale fijo los martes a las 18», «los sábados no atiendo».\n"
+    "• Evolución: al terminar la sesión, dictame cómo le fue («Juan: trabajamos SOVTE, mejoró el ataque, "
+    "para casa tubo en agua») y la guardo en su historia.\n"
+    "• Antes de cada turno te mando un resumen del paciente.\n\n"
+    "Comandos: /hoy /manana /semana /huecos /pendientes /repaso /ayuda"
 )
 
 COMANDOS = [
     {"command": "hoy", "description": "Turnos de hoy"},
     {"command": "manana", "description": "Turnos de mañana"},
     {"command": "semana", "description": "Turnos de los próximos 7 días"},
+    {"command": "huecos", "description": "Horarios libres de hoy y mañana"},
     {"command": "pendientes", "description": "Qué falta completar de los próximos pacientes"},
     {"command": "repaso", "description": "Repaso clínico de los pacientes de hoy"},
     {"command": "ayuda", "description": "Qué puede hacer el asistente"},
@@ -1254,6 +1614,14 @@ def _texto_pendientes() -> str:
     return "\n".join(lineas)
 
 
+def _texto_huecos(desde, hasta) -> str:
+    hu = h_huecos(desde.isoformat(), hasta.isoformat())
+    lineas = ["Horarios libres (turnos de 45 min):"]
+    for d in hu["dias"]:
+        lineas.append(f"• {d['dia']}: " + (", ".join(d["huecos"]) if d["huecos"] else d.get("nota") or "completo"))
+    return "\n".join(lineas)
+
+
 def comando(texto: str):
     """Respuesta de un comando rápido, o None si no es un comando conocido."""
     cmd = _norm(texto.split()[0].split("@")[0]) if texto.startswith("/") else ""
@@ -1262,6 +1630,8 @@ def comando(texto: str):
         return AYUDA
     if cmd == "/hoy":
         return _texto_agenda(hoy, hoy, "Hoy")
+    if cmd == "/huecos":
+        return _texto_huecos(hoy, hoy + timedelta(days=1))
     if cmd in ("/manana",):
         m = hoy + timedelta(days=1)
         return _texto_agenda(m, m, "Mañana")
@@ -1343,9 +1713,9 @@ async def estado():
             info["bot_usuario"] = me["result"].get("username", "")
             config_guardar("bot_usuario", info["bot_usuario"])
     # Bots activados antes de la fase 2: publica el menú de comandos una vez.
-    if info["bot_configurado"] and info["vinculado"] and config_leer("comandos_version") != 2:
+    if info["bot_configurado"] and info["vinculado"] and config_leer("comandos_version") != 3:
         if _tg("setMyCommands", {"commands": COMANDOS}).get("ok"):
-            config_guardar("comandos_version", 2)
+            config_guardar("comandos_version", 3)
     return info
 
 
@@ -1368,7 +1738,7 @@ async def activar(request: Request):
     if not wh.get("ok"):
         raise HTTPException(status_code=502, detail=f"No se pudo conectar Telegram: {wh.get('description')}")
     _tg("setMyCommands", {"commands": COMANDOS})
-    config_guardar("comandos_version", 2)
+    config_guardar("comandos_version", 3)
     codigo = secrets.token_hex(4)
     config_guardar("codigo_vinculacion", {"codigo": codigo, "vence": int(time.time()) + 1800})
     return {"ok": True, "bot_usuario": usuario, "enlace": f"https://t.me/{usuario}?start={codigo}",
@@ -1522,3 +1892,27 @@ async def repaso_dia(tareas: BackgroundTasks):
             enviar(texto)
     tareas.add_task(_enviar)
     return {"ok": True, "motivo": "enviando"}
+
+
+@router.post("/api/asistente/previa")
+async def previa(tareas: BackgroundTasks):
+    """Lo dispara GitHub Actions cada 15 min en horario de atención: resumen del
+    paciente para cada turno que empieza en los próximos 40 min (uno por turno)."""
+    ahora = _ahora()
+    if not (7 <= ahora.hour < 22):
+        return {"ok": False, "motivo": "fuera de horario"}
+    if not chat_vinculado():
+        return {"ok": False, "motivo": "asistente sin chat vinculado"}
+    pendientes = previas_pendientes()
+    for t, _m in pendientes:
+        marcar_previa(t["turno_id"])
+
+    def _enviar():
+        for t, minutos in pendientes:
+            try:
+                enviar(texto_previa(t, minutos))
+            except Exception:
+                traceback.print_exc()
+    if pendientes:
+        tareas.add_task(_enviar)
+    return {"ok": True, "avisos": len(pendientes)}

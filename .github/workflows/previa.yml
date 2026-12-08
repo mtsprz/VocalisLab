@@ -1,0 +1,28 @@
+# Asistente del Consultorio de Voz: resumen del paciente antes de cada turno.
+#
+# Cada 15 minutos, de 07:00 a 22:00 de Argentina, le pide al servidor que
+# avise por Telegram los turnos que empiezan en los próximos 40 minutos. El
+# servidor manda un solo aviso por turno, así que repetir no duplica.
+# GitHub puede demorar unos minutos un cron; por eso la ventana es de 40 min.
+name: Asistente (aviso antes de cada turno)
+
+on:
+  schedule:
+    - cron: "*/15 10-23 * * *" # 07:00–20:59 Argentina
+    - cron: "*/15 0 * * *"     # 21:00–21:59 Argentina
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  previa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BACKEND: https://vocalislab.onrender.com
+    steps:
+      - name: Pedir los avisos de los próximos turnos
+        run: |
+          curl --fail --silent --show-error -X POST \
+            --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 \
+            "$BACKEND/api/asistente/previa"

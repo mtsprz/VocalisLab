@@ -469,3 +469,138 @@ def test_usa_claude_si_hay_clave_y_si_falla_sigue_con_groq(monkeypatch):
     import llm_client
     monkeypatch.setattr(llm_client, "groq_chat", lambda *a, **k: ('{"accion": "responder", "texto": "groq"}', "m"))
     assert A._llm_json([{"role": "user", "content": "hola"}])["texto"] == "groq"
+
+
+# ─── Fase 4: agenda como secretario ───────────────────────────────────
+
+class _Consulta:
+    """Imitación mínima del cliente de Supabase para la tabla turnos."""
+    def __init__(self, filas):
+        self.filas = filas
+
+    def table(self, _n):
+        return self
+
+    def select(self, *_a, **_k):
+        return self
+
+    def __getattr__(self, _n):  # gte, lte, lt, eq, order, limit, in_
+        return lambda *a, **k: self
+
+    def execute(self):
+        class R:
+            pass
+        r = R()
+        r.data = self.filas
+        return r
+
+
+def test_huecos_respetan_turnos_horario_y_bloqueos(entorno, monkeypatch):
+    config, _ = entorno
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 8, 0, tzinfo=A.ZONA))  # lunes
+    monkeypatch.setattr(A, "_sb", lambda: _Consulta([
+        {"id": "t1", "fecha_hora": "2026-12-08T10:00:00-03:00", "duracion_min": 45, "estado": "programado",
+         "pacientes": {"nombre_completo": "Juan"}},
+        {"id": "t2", "fecha_hora": "2026-12-08T12:00:00-03:00", "duracion_min": 45, "estado": "cancelado",
+         "pacientes": {"nombre_completo": "Ana"}}]))
+    config["horario_atencion"] = {"1": ["09:00", "14:00"]}  # solo martes
+    config["bloqueos"] = [{"id": "b1", "inicio": "2026-12-08T13:00:00-03:00", "fin": "2026-12-08T14:00:00-03:00",
+                           "motivo": "trámite"}]
+    hu = A.h_huecos("2026-12-07", "2026-12-08")
+    lunes, martes = hu["dias"]
+    assert lunes["huecos"] == [] and "no atendés" in lunes["nota"]
+    assert martes["huecos"] == ["09:00–10:00", "10:45–13:00"]  # el cancelado no ocupa
+    assert hu["bloqueos"][0]["bloqueo_id"] == "b1"
+
+
+def test_bloqueo_y_horario_se_guardan(entorno, monkeypatch):
+    config, _ = entorno
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 8, 0, tzinfo=A.ZONA))
+    monkeypatch.setattr(A, "_sb", lambda: _Consulta([]))
+    assert "vacaciones" in A.p_bloquear("2/1", motivo="vacaciones", fecha_hasta="9/1")["resumen"]
+    A.e_bloquear("2/1", motivo="vacaciones", fecha_hasta="9/1")
+    b = config["bloqueos"][0]
+    assert b["inicio"].startswith("2027-01-02T00:00") and b["fin"].startswith("2027-01-09T23:59")
+    assert "agenda bloqueada (vacaciones)" in A._superpuestos("2027-01-05T10:00:00-03:00", 45)
+    A.e_horario(["sabado"])
+    A.e_horario("lunes a viernes", "8", "13")
+    h = config["horario_atencion"]
+    assert h["5"] is None and h["0"] == ["08:00", "13:00"] and h["4"] == ["08:00", "13:00"]
+    A.e_desbloquear(b["id"])
+    assert config["bloqueos"] == []
+
+
+def test_turno_fijo_agenda_cada_semana(entorno, monkeypatch):
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 8, 0, tzinfo=A.ZONA))
+    monkeypatch.setattr(A, "_nombre_paciente", lambda pid: "Juan Pérez")
+    monkeypatch.setattr(A, "_superpuestos", lambda fh, d, excluir="": ["17:30 Ana"] if fh.startswith("2026-12-15") else [])
+    r = A.p_agendar_fijo("p1", "martes", "18", semanas=3)
+    assert "martes a las 18:00, 3 semanas (08/12 al 22/12)" in r["resumen"] and "15/12: 17:30 Ana" in r["resumen"]
+    creados = []
+    import api_clinica
+    monkeypatch.setattr(api_clinica, "crear_turno", lambda **kw: kw)
+    monkeypatch.setattr(A, "_llamar", lambda kw: creados.append(kw["fecha_hora"]))
+    A.e_agendar_fijo("p1", "martes", "18", semanas=3)
+    assert creados == ["2026-12-08T18:00:00-03:00", "2026-12-15T18:00:00-03:00", "2026-12-22T18:00:00-03:00"]
+
+
+def test_evolucion_va_al_turno_de_hoy_y_lo_marca_realizado(monkeypatch):
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 19, 0, tzinfo=A.ZONA))
+    turno = {"id": "t9", "fecha_hora": "2026-12-07T18:00:00-03:00", "estado": "programado", "notas": "Trajo informe",
+             "pacientes": {"nombre_completo": "Juan Pérez"}}
+    monkeypatch.setattr(A, "_sb", lambda: _Consulta([turno]))
+    r = A.p_evolucion("p1", "Trabajado: SOVTE.\nIndicaciones para casa: tubo en agua.")
+    assert "Juan Pérez" in r["resumen"] and "marcarlo como realizado" in r["resumen"]
+    cambios = {}
+    monkeypatch.setattr(A, "_actualizar_turno", lambda tid, **kw: cambios.update(kw, id=tid))
+    A.e_evolucion("p1", "Trabajado: SOVTE.")
+    assert cambios["id"] == "t9" and cambios["estado"] == "completado"
+    assert cambios["notas"].startswith("Trajo informe\n\n[07/12 19:00 · Evolución] Trabajado: SOVTE.")
+
+
+def test_evolucion_sin_turno_reciente_pregunta(monkeypatch):
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 19, 0, tzinfo=A.ZONA))
+    monkeypatch.setattr(A, "_sb", lambda: _Consulta([]))
+    assert "últimos 3 días" in A.p_evolucion("p1", "algo")["error"]
+
+
+def test_aviso_previo_una_vez_por_turno(cliente, entorno, monkeypatch):
+    config, enviados = entorno
+    config["chat_id"] = "555"
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 7, 17, 30, tzinfo=A.ZONA))
+    monkeypatch.setattr(A, "h_agenda", lambda d="", h="": {"turnos": [
+        {"turno_id": "t1", "cuando": "lunes 7/12 18:00", "paciente": "Juan Pérez", "paciente_id": "p1",
+         "tipo": "tratamiento", "centro": "Fonoar La Plata", "estado": "programado"},
+        {"turno_id": "t2", "cuando": "lunes 7/12 19:30", "paciente": "Ana", "paciente_id": "p2",
+         "tipo": "control", "centro": "", "estado": "programado"}]})
+    monkeypatch.setattr(A, "texto_previa", lambda t, m: f"⏰ En {m} min: {t['paciente']}")
+    r = cliente.post("/api/asistente/previa").json()
+    assert r == {"ok": True, "avisos": 1} and enviados[-1][1] == "⏰ En 30 min: Juan Pérez"
+    assert cliente.post("/api/asistente/previa").json()["avisos"] == 0  # no repite
+
+
+def test_texto_previa_resume_al_paciente(monkeypatch):
+    monkeypatch.setattr(A, "h_resumen_paciente", lambda pid: {
+        "anamnesis": {"motivo": "disfonía", "diagnostico_orl": "nódulos"},
+        "ultima_evaluacion": {"fecha": "2026-11-20", "vhi10_score": 18, "tme_o": 12, "indice_so": 1.1},
+        "f0_conversacional": [{"mediana_hz": 210.0}, {"mediana_hz": 200.4}],
+        "turnos": {"pasados": 5}})
+    monkeypatch.setattr(A, "_ultima_evolucion", lambda pid, antes: "30/11: Trabajado SOVTE")
+    monkeypatch.setattr(A, "h_practica_paciente", lambda pid: {"tiene_rutina": True,
+                                                               "adherencia_14_dias": {"dias_con_practica": 9}})
+    txt = A.texto_previa({"paciente_id": "p1", "paciente": "Juan", "cuando": "lunes 18:00", "tipo": "tratamiento",
+                          "centro": "Fonoar La Plata"}, 25)
+    assert txt.startswith("⏰ En 25 min: Juan — 18:00, tratamiento (Fonoar La Plata)")
+    for parte in ("nódulos", "VHI-10 18", "210 → 200 Hz", "Sesiones previas: 5", "Trabajado SOVTE", "9 de 14 días"):
+        assert parte in txt
+
+
+def test_comando_huecos_y_herramientas_registradas(monkeypatch):
+    monkeypatch.setattr(A, "h_huecos", lambda d, h: {"dias": [{"dia": "lunes 7", "huecos": ["09:00–10:00"]},
+                                                              {"dia": "martes 8", "huecos": [], "nota": None}]})
+    txt = A.comando("/huecos")
+    assert "lunes 7: 09:00–10:00" in txt and "martes 8: completo" in txt
+    for n in ("huecos_libres", "horario_atencion"):
+        assert n in A.HERRAMIENTAS
+    for n in ("bloquear_horario", "quitar_bloqueo", "fijar_horario", "agendar_fijo", "registrar_evolucion"):
+        assert n in A.ACCIONES and n in A._sistema()

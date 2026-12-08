@@ -42,6 +42,7 @@ RUTAS_PUBLICAS = {
     "/api/asistente/telegram",      # webhook de Telegram: valida su secreto
     "/api/canto/importar-planilla/script",  # script de Gmail/Drive: valida su clave
     "/api/asistente/repaso-dia",    # GitHub Actions 07:30: una vez por día
+    "/api/asistente/previa",        # GitHub Actions cada 15 min: un aviso por turno, solo al chat vinculado
 }
 # Prefijo donde además se acepta el token de dispositivo del Companion.
 PREFIJO_COMPANION = "/api/companion/"
