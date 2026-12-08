@@ -3,12 +3,13 @@
  *
  * Corre en la cuenta del consultorio (la que recibe el mail "Fonoar: Turnos
  * del DD/MM/AAAA" y a la que comparten la planilla "ALUMNOS DE CANTO"):
- * - Cada hora busca esos mails, los manda a la app (que crea/actualiza
+ * - Cada 30 minutos busca esos mails, los manda a la app (que crea/actualiza
  *   pacientes y turnos sin duplicar) y les pone la etiqueta
  *   "VocalisLab/importado" para no mandarlos de nuevo.
- * - Cada día a la mañana lee la pestaña MATIAS de la planilla de alumnos de
- *   canto y la manda a la app (alumnos, clases de las próximas 4 semanas y
- *   pagos del mes).
+ * - Cada hora lee la pestaña MATIAS de la planilla de alumnos de canto (que
+ *   se va completando a medida que se ocupan horarios) y la manda a la app:
+ *   alumnos, clases de las próximas 4 semanas (las mueve o cancela si la
+ *   planilla cambió) y pagos del mes.
  *
  * INSTALACIÓN (una sola vez, ~5 minutos):
  * 1. Entrá a https://script.google.com con la cuenta del consultorio
@@ -20,7 +21,8 @@
  * 4. Elegí la función "instalar" arriba y tocá "Ejecutar".
  *    Google pide permisos (leer Gmail y la planilla de Drive, conectarse a
  *    la app): aceptalos. Si ya lo tenías instalado, volvé a ejecutar
- *    "instalar" con este script nuevo para sumar la planilla.
+ *    "instalar" con este script nuevo: reemplaza los activadores viejos.
+ *    En "Activadores" (el reloj de la izquierda) tienen que quedar dos.
  *    Si aparece "Google no verificó esta app": Configuración avanzada →
  *    "Ir a VocalisLab agenda Fonoar". Es tu propio script.
  * 5. Listo. Para probar ya mismo, ejecutá "importarAgendaFonoar" y mirá el
@@ -97,7 +99,11 @@ function importarPlanillaCanto() {
     payload: JSON.stringify({ filas: hoja.getDataRange().getDisplayValues() }),
     muteHttpExceptions: true,
   });
-  console.log('Planilla de canto → ' + resp.getResponseCode() + ': ' + resp.getContentText().slice(0, 300));
+  const texto = resp.getContentText();
+  if (resp.getResponseCode() !== 200) {
+    throw new Error('Planilla de canto → error ' + resp.getResponseCode() + ': ' + texto.slice(0, 300));
+  }
+  console.log('Planilla de canto → ' + texto.slice(0, 300));
 }
 
 /** El servidor gratuito duerme tras 15 min sin uso: se lo despierta antes. */
@@ -111,16 +117,16 @@ function despertarServidor_() {
   }
 }
 
-/** Ejecutar UNA vez: crea los disparadores (agenda cada hora, planilla cada mañana). */
+/** Ejecutar UNA vez: crea los disparadores (agenda cada 30 min, planilla cada hora). */
 function instalar() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (['importarAgendaFonoar', 'importarPlanillaCanto'].indexOf(t.getHandlerFunction()) >= 0) {
       ScriptApp.deleteTrigger(t);
     }
   });
-  ScriptApp.newTrigger('importarAgendaFonoar').timeBased().everyHours(1).create();
-  ScriptApp.newTrigger('importarPlanillaCanto').timeBased().everyDays(1).atHour(7).create();
-  console.log('Listo: la agenda de Fonoar se importa cada hora y la planilla de canto cada mañana.');
+  ScriptApp.newTrigger('importarAgendaFonoar').timeBased().everyMinutes(30).create();
+  ScriptApp.newTrigger('importarPlanillaCanto').timeBased().everyHours(1).create();
+  console.log('Listo: la agenda de Fonoar se revisa cada 30 minutos y la planilla de canto cada hora.');
   importarAgendaFonoar();
   importarPlanillaCanto();
 }

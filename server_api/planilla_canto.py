@@ -17,9 +17,13 @@ Reglas (confirmadas con el profesional):
 - DÍA con fechas ("18/11 a las 6 hs y 25/11 a las 10 am") = reemplazos
   puntuales de esa semana; el horario fijo sigue siendo la HORA de la fila.
   "6 hs" sin am/pm y menor a 8 → 18 h.
-- Se generan las clases de las próximas 4 semanas (el script corre cada día,
+- Se generan las clases de las próximas 4 semanas (el script corre cada hora,
   así que se renuevan solas). No se duplica: si el alumno ya tiene un turno
   ese día (por ejemplo, desde la agenda de Fonoar), no se agrega otro.
+- La planilla manda: la van completando a medida que se ocupan horarios. Si
+  a un alumno le cambian la hora, su clase futura se mueve; si deja de
+  figurar ese día (o sale de la planilla), su clase futura se cancela. Solo
+  se tocan clases creadas desde la planilla y que todavía no pasaron.
 - Las columnas con nombre de mes guardan el estado de pago de ese mes.
 """
 import hashlib
@@ -40,6 +44,7 @@ DIAS = {"lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3, "viernes": 4, "sab
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
          "septiembre", "octubre", "noviembre", "diciembre"]
 DIA_DEFECTO = 2  # miércoles
+NOTA_PLANILLA = "Importado de la planilla de alumnos de canto (Fonoar)"
 
 
 def _n(t) -> str:
@@ -153,13 +158,40 @@ def clases_proximas(alumno: dict, hoy: date, semanas: int = SEMANAS) -> list:
 
 # ─── Importación ───────────────────────────────────────────────────────
 
-def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = False) -> dict:
+def _hhmm(h) -> str:
+    return f"{h[0]:02d}:{h[1]:02d}"
+
+
+def _clases_planilla_futuras(sb, desde) -> list:
+    """Clases creadas desde la planilla, programadas y desde `desde` en adelante,
+    con su fecha/hora en Argentina (campo 'dt')."""
+    from fechas import a_ar
+    try:
+        filas = (sb.table("turnos").select("id,paciente_id,fecha_hora,estado,notas")
+                 .gte("fecha_hora", desde.isoformat()).execute().data) or []
+    except Exception:
+        traceback.print_exc()
+        return []
+    out = []
+    for t in filas:
+        dt = a_ar(t.get("fecha_hora"))
+        if (dt and dt >= desde and "planilla de alumnos de canto" in (t.get("notas") or "")
+                and (t.get("estado") or "programado") == "programado"):
+            out.append(dict(t, dt=dt))
+    return out
+
+
+def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = False,
+                      ahora: datetime = None) -> dict:
     from agenda_fonoar import CENTRO_FONOAR, _actualizar_paciente, _insertar_paciente, clave_nombre
     if sb is None:
         from api_clinica import supabase as sb
     if not sb:
         raise HTTPException(status_code=503, detail="Supabase no configurado")
-    hoy = hoy or __import__("fechas").hoy_ar()
+    from fechas import ZONA, ahora_ar
+    if ahora is None:
+        ahora = datetime.combine(hoy, datetime.min.time(), ZONA) if hoy else ahora_ar()
+    hoy = hoy or ahora.date()
     existentes = sb.table("pacientes").select("*").limit(5000).execute().data or []
     por_dni = {re.sub(r"\D", "", str(p.get("dni") or "")): p for p in existentes if p.get("dni")}
     por_nombre = {}
@@ -167,8 +199,20 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
         por_nombre.setdefault(clave_nombre(p.get("nombre_completo") or p.get("nombre") or ""), []).append(p)
 
     res = {"simulacion": simular, "alumnos_nuevos": 0, "alumnos_actualizados": 0,
-           "clases_nuevas": 0, "clases_existentes": 0, "detalle": [], "avisos": [],
+           "clases_nuevas": 0, "clases_existentes": 0, "clases_movidas": 0,
+           "clases_canceladas": 0, "cambios": [], "detalle": [], "avisos": [],
            "liquidacion": datos.get("liquidacion")}
+    fin = hoy + timedelta(days=7 * SEMANAS)
+    futuras = _clases_planilla_futuras(sb, ahora)
+    vistos = set()
+
+    def _cambiar(t, cambios, texto):
+        res["cambios"].append(texto)
+        if not simular:
+            try:
+                sb.table("turnos").update(cambios).eq("id", t["id"]).execute()
+            except Exception as e:
+                res["avisos"].append(f"No se pudo actualizar la clase {t['id']}: {str(e)[:80]}")
     for a in datos.get("alumnos") or []:
         k = clave_nombre(a["nombre"])
         cand = ([por_dni[a["dni"]]] if a.get("dni") and a["dni"] in por_dni else
@@ -214,13 +258,35 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                 por_nombre.setdefault(k, []).append(alumno)
         clases = clases_proximas(a, hoy)
         item["clases"] = [f"{f.strftime('%d/%m')} {h[0]:02d}:{h[1]:02d}" for f, h in clases]
+        # La planilla manda: sus clases futuras se mueven o se cancelan.
+        pid = alumno.get("id") if alumno else None
+        if pid:
+            vistos.add(pid)
+            por_dia = {f: h for f, h in clases}
+            for t in [x for x in futuras if x["paciente_id"] == pid and x["dt"].date() <= fin]:
+                dia, hora_actual = t["dt"].date(), (t["dt"].hour, t["dt"].minute)
+                hora_nueva = por_dia.get(dia)
+                if hora_nueva == hora_actual:
+                    continue
+                if hora_nueva:
+                    _cambiar(t, {"fecha_hora": f"{dia.isoformat()}T{_hhmm(hora_nueva)}:00-03:00"},
+                             f"{a['nombre']}: clase del {dia.strftime('%d/%m')} pasa de "
+                             f"{_hhmm(hora_actual)} a {_hhmm(hora_nueva)}")
+                    res["clases_movidas"] += 1
+                else:
+                    _cambiar(t, {"estado": "cancelado", "notas": (t.get("notas") or "")
+                                 + " · Cancelada: ya no figura en la planilla"},
+                             f"{a['nombre']}: cancelé la clase del {dia.strftime('%d/%m')} "
+                             f"{_hhmm(hora_actual)} (ya no figura en la planilla)")
+                    res["clases_canceladas"] += 1
         for f, h in clases:
             ya = False
             if alumno and alumno.get("id"):
                 try:
-                    ya = bool(sb.table("turnos").select("id").eq("paciente_id", alumno["id"])
-                              .gte("fecha_hora", f"{f.isoformat()}T00:00:00-03:00")
-                              .lte("fecha_hora", f"{f.isoformat()}T23:59:59-03:00").execute().data)
+                    ya = any((x.get("estado") or "") != "cancelado" for x in
+                             sb.table("turnos").select("id,estado").eq("paciente_id", alumno["id"])
+                             .gte("fecha_hora", f"{f.isoformat()}T00:00:00-03:00")
+                             .lte("fecha_hora", f"{f.isoformat()}T23:59:59-03:00").execute().data or [])
                 except Exception:
                     ya = False
             if ya:
@@ -233,9 +299,21 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                     "fecha_hora": f"{f.isoformat()}T{h[0]:02d}:{h[1]:02d}:00-03:00",
                     "duracion_min": DURACION_CLASE, "tipo": "control", "estado": "programado",
                     "modalidad": "PRESENCIAL", "motivo": "Clase de canto",
-                    "notas": "Importado de la planilla de alumnos de canto (Fonoar)",
+                    "notas": NOTA_PLANILLA,
                 }).execute()
+            # Se avisa lo que cambia la agenda cercana, no la clase que se suma
+            # cada semana al final de las 4 semanas.
+            if item["accion"] == "nuevo" or f <= hoy + timedelta(days=14):
+                res["cambios"].append(f"{a['nombre']}: nueva clase el {f.strftime('%d/%m')} a las {_hhmm(h)}")
         res["detalle"].append(item)
+    # Alumnos que salieron de la planilla: se cancelan sus clases futuras.
+    for t in futuras:
+        if t["paciente_id"] not in vistos and t["dt"].date() <= fin:
+            nombre = next((p.get("nombre_completo") for p in existentes if p.get("id") == t["paciente_id"]), "Alumno/a")
+            _cambiar(t, {"estado": "cancelado", "notas": (t.get("notas") or "")
+                         + " · Cancelada: el alumno ya no figura en la planilla"},
+                     f"{nombre}: cancelé la clase del {t['dt'].strftime('%d/%m %H:%M')} (salió de la planilla)")
+            res["clases_canceladas"] += 1
     res["avisos"] = list(dict.fromkeys(res["avisos"]))
     return res
 
@@ -252,13 +330,28 @@ def _filas_desde_texto(texto: str) -> list:
     return [linea.split("\t") for linea in (texto or "").splitlines()]
 
 
-def _ejecutar(body: dict) -> JSONResponse:
+def _despues_del_script(res: dict) -> None:
+    """Marca la última lectura automática (el asistente avisa si el script de
+    Google deja de correr) y avisa por Telegram lo que cambió en las clases."""
+    try:
+        from asistente import aviso_clases_canto, config_guardar
+        from fechas import ahora_ar
+        config_guardar("sync_canto", ahora_ar().isoformat(timespec="minutes"))
+        aviso_clases_canto(res)
+    except Exception:
+        traceback.print_exc()
+
+
+def _ejecutar(body: dict, desde_script: bool = False) -> JSONResponse:
     filas = body.get("filas") or _filas_desde_texto(body.get("contenido") or "")
     datos = parsear_planilla(filas)
     if not datos["alumnos"]:
         return JSONResponse(content={"ok": False, "error": "No se encontraron alumnos (¿falta la fila de títulos DÍA | HORA | ALUMNOS?)."})
     try:
-        return JSONResponse(content={"ok": True, **importar_planilla(datos, simular=bool(body.get("simular")))})
+        res = importar_planilla(datos, simular=bool(body.get("simular")))
+        if desde_script and not res["simulacion"]:
+            _despues_del_script(res)
+        return JSONResponse(content={"ok": True, **res})
     except HTTPException:
         raise
     except Exception as e:
@@ -274,8 +367,8 @@ async def importar(request: Request):
 
 @router.post("/api/canto/importar-planilla/script")
 async def importar_script(request: Request):
-    """Desde el script de Google (cada día). Header X-Clave-Agenda."""
+    """Desde el script de Google (cada hora). Header X-Clave-Agenda."""
     clave = request.headers.get("x-clave-agenda", "")
     if not clave or not hmac.compare_digest(clave, _clave_script()):
         raise HTTPException(status_code=401, detail="Clave inválida")
-    return _ejecutar(await request.json())
+    return _ejecutar(await request.json(), desde_script=True)

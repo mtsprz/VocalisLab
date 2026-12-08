@@ -156,7 +156,7 @@ export default function ImportarAgendaFonoar({ isOpen, onClose, onImportado }: P
             <details className="mt-5 text-xs text-gray-600 dark:text-gray-300">
               <summary className="cursor-pointer font-semibold flex items-center gap-1.5"><KeyRound size={13} /> Importación automática desde Gmail</summary>
               <p className="mt-2">
-                Un script de Google en la cuenta que recibe estos mails los importa solo, cada hora, sin duplicar.
+                Un script de Google en la cuenta que recibe estos mails los importa solo, cada 30 minutos, sin duplicar.
                 Instalación única:
               </p>
               <ol className="list-decimal pl-5 mt-1 space-y-0.5">

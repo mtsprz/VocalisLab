@@ -198,6 +198,8 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         if not campo.strip():
             avisos.append(f"{hora}: fila sin paciente, se omitió.")
             continue
+        if re.fullmatch(r"(?:HORARIO\s+)?LIBRE+\W*|DISPONIBLE\W*|-+", campo.strip(), re.IGNORECASE):
+            continue  # horario libre, no es un paciente
         datos = interpretar_paciente(campo)
         if not datos["nombre"]:
             avisos.append(f"{hora}: no se pudo leer el nombre en «{campo}».")
@@ -358,7 +360,8 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
     if not simular:
         # El asistente avisa por Telegram (no interrumpe si falla).
         try:
-            from asistente import aviso_agenda_importada
+            from asistente import aviso_agenda_importada, config_guardar
+            config_guardar("ultima_agenda_fonoar", fecha)
             aviso_agenda_importada(resultado)
         except Exception:
             traceback.print_exc()

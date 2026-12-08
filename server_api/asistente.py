@@ -1667,6 +1667,36 @@ def aviso_agenda_importada(resultado: dict) -> None:
     avisar("\n".join(lineas))
 
 
+def aviso_clases_canto(res: dict) -> None:
+    """Después de leer la planilla de canto: solo si cambió algo cercano."""
+    cambios = res.get("cambios") or []
+    if res.get("simulacion") or not cambios:
+        return
+    lineas = ["La planilla de alumnos de canto cambió:"]
+    lineas += [f"• {c}" for c in cambios[:15]]
+    if len(cambios) > 15:
+        lineas.append(f"… y {len(cambios) - 15} cambios más (los ves en la agenda).")
+    avisar("\n".join(lineas))
+
+
+def alerta_sincronizacion(ahora: datetime = None) -> str:
+    """Aviso si el script de Google dejó de leer la planilla (corre cada hora)
+    o si un miércoles no entró la agenda de Fonoar. "" si todo está bien."""
+    ahora = ahora or _ahora()
+    avisos = []
+    _CACHE_CONFIG.pop("sync_canto", None)
+    _CACHE_CONFIG.pop("ultima_agenda_fonoar", None)
+    ultima = a_ar(config_leer("sync_canto") or "")
+    if not ultima or ahora - ultima > timedelta(hours=6):
+        cuando = f"desde el {_txt_fecha(ultima)}" if ultima else "todavía"
+        avisos.append(f"⚠️ El script de Google no leyó la planilla de canto {cuando}. "
+                      "Revisá en script.google.com (cuenta del consultorio) que tenga sus activadores.")
+    if ahora.weekday() == 2 and config_leer("ultima_agenda_fonoar") != ahora.date().isoformat():
+        avisos.append("⚠️ No entró la agenda de Fonoar de hoy. Si llegó el mail, cargala con "
+                      "Agenda → «Importar agenda Fonoar».")
+    return "\n".join(avisos)
+
+
 def repaso_del_dia(llm=None, fecha: str = "") -> str:
     """Texto del repaso de los pacientes del día ("" si no hay turnos)."""
     dia = fecha or _ahora().date().isoformat()
@@ -1887,6 +1917,12 @@ async def repaso_dia(tareas: BackgroundTasks):
     config_guardar("ultimo_repaso", hoy)
 
     def _enviar():
+        try:
+            alerta = alerta_sincronizacion()
+            if alerta:
+                enviar(alerta)
+        except Exception:
+            traceback.print_exc()
         texto = repaso_del_dia()
         if texto:
             enviar(texto)

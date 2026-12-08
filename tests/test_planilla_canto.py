@@ -110,3 +110,46 @@ def test_importa_sin_duplicar_y_respeta_la_agenda_de_fonoar():
     # Correr de nuevo (el script corre cada día): nada nuevo.
     r2 = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
     assert (r2["alumnos_nuevos"], r2["clases_nuevas"]) == (0, 0)
+
+
+def _clases(base, pid):
+    return sorted((t["fecha_hora"], t.get("estado")) for t in base.t["turnos"] if t["paciente_id"] == pid)
+
+
+def test_la_planilla_manda_mueve_cancela_y_no_toca_el_pasado():
+    base = _Base(pacientes=[{"id": "p-lara", "nombre_completo": "Lara Rozenfeld", "dni": "48430880"}])
+    importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
+    assert ("2026-11-25T15:00:00-03:00", "programado") in _clases(base, "p-lara")
+
+    # Le cambian la hora a Lara (15 → 18 h) desde el 20/11: se mueven sus clases futuras.
+    filas = [list(f) for f in FILAS]
+    filas[1][1] = "18 HS"
+    from datetime import datetime
+    from fechas import ZONA
+    ahora = datetime(2026, 11, 20, 10, 0, tzinfo=ZONA)
+    r = importar_planilla(parsear_planilla(filas, hoy=ahora.date()), sb=base, hoy=ahora.date(), ahora=ahora)
+    clases = _clases(base, "p-lara")
+    assert ("2026-11-18T15:00:00-03:00", "programado") in clases  # la clase pasada queda igual
+    assert ("2026-11-25T18:00:00-03:00", "programado") in clases
+    assert not any(f.startswith("2026-11-25T15") for f, _ in clases)
+    assert (r["clases_movidas"], r["clases_nuevas"]) == (4, 0)
+    assert any("pasa de 15:00 a 18:00" in c for c in r["cambios"])
+
+    # Lara sale de la planilla: se cancelan sus clases futuras (no se borran).
+    sin_lara = [f for f in filas if "Lara" not in "".join(f) or f[0] == "Canto individual"]
+    r = importar_planilla(parsear_planilla(sin_lara, hoy=ahora.date()), sb=base, hoy=ahora.date(), ahora=ahora)
+    futuras = [e for f, e in _clases(base, "p-lara") if f >= "2026-11-21"]
+    assert futuras and set(futuras) == {"cancelado"} and r["clases_canceladas"] == len(futuras)
+
+    # Vuelve a la planilla: se crean de nuevo (las canceladas no cuentan como "ya tiene clase").
+    r = importar_planilla(parsear_planilla(filas, hoy=ahora.date()), sb=base, hoy=ahora.date(), ahora=ahora)
+    assert r["clases_nuevas"] == len(futuras)
+
+
+def test_no_toca_clases_que_no_vienen_de_la_planilla():
+    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Soracco", "dni": None}],
+                 turnos=[{"id": "t1", "paciente_id": "p-juan", "fecha_hora": "2026-11-25T11:00:00-03:00",
+                          "estado": "programado", "notas": "Importado de la agenda de Fonoar"}])
+    r = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
+    assert base.t["turnos"][0]["fecha_hora"] == "2026-11-25T11:00:00-03:00"
+    assert base.t["turnos"][0]["estado"] == "programado" and r["clases_canceladas"] == 0

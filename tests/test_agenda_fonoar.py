@@ -111,3 +111,12 @@ def test_simulacion_no_escribe():
     base = _Base()
     r = importar_agenda(parsear_agenda(HTML), simular=True, sb=base)
     assert r["turnos_nuevos"] == 3 and base.tablas["turnos"] == [] and base.tablas["pacientes"] == []
+
+
+def test_horario_libre_no_es_paciente():
+    from agenda_fonoar import parsear_agenda
+    html = ("<table><tr><td>Hora</td><td>Paciente</td><td>O.Social</td><td>Telefono</td></tr>"
+            "<tr><td>09:00</td><td>LIBREEE</td><td>UOM</td><td></td></tr>"
+            "<tr><td>09:30</td><td>ALVAREZ YESICA TTO</td><td>IOMA</td><td></td></tr></table>")
+    a = parsear_agenda(html, "Fonoar: Turnos del 28/10/2026 Mat: 7276")
+    assert [t["nombre"] for t in a["turnos"]] == ["Alvarez Yesica"]

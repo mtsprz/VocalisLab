@@ -13,7 +13,7 @@ const ACCION: Record<string, string> = { nuevo: 'Nuevo', actualizado: 'Se actual
 
 /**
  * Pegado manual de la planilla "ALUMNOS DE CANTO" (pestaña MATIAS). El
- * script de Google la importa sola cada mañana; esto sirve para actualizar
+ * script de Google la importa sola cada hora; esto sirve para actualizar
  * en el momento. Crea/actualiza alumnos, sus clases de las próximas 4
  * semanas (con reemplazos puntuales) y el estado de pago por mes.
  */
@@ -69,7 +69,7 @@ export default function ImportarPlanillaCanto({ isOpen, onClose, onImportado }: 
         ) : (
           <>
             <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
-              El script de Google la importa sola cada mañana. Para actualizarla ahora: en la planilla, pestaña
+              El script de Google la importa sola cada hora. Para actualizarla ahora: en la planilla, pestaña
               <b> MATIAS</b>, seleccioná desde «DÍA» hasta la última fila (incluí la liquidación si querés), copiá y pegá acá.
             </p>
             <textarea value={contenido} onChange={e => { setContenido(e.target.value); setVista(null); }} rows={7}

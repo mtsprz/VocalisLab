@@ -604,3 +604,26 @@ def test_comando_huecos_y_herramientas_registradas(monkeypatch):
         assert n in A.HERRAMIENTAS
     for n in ("bloquear_horario", "quitar_bloqueo", "fijar_horario", "agendar_fijo", "registrar_evolucion"):
         assert n in A.ACCIONES and n in A._sistema()
+
+
+def test_alerta_si_el_script_de_google_no_corre(monkeypatch):
+    from datetime import datetime
+    from fechas import ZONA
+    conf = {}
+    monkeypatch.setattr(A, "config_leer", lambda k, d=None: conf.get(k, d))
+    miercoles = datetime(2026, 12, 9, 7, 30, tzinfo=ZONA)
+    texto = A.alerta_sincronizacion(miercoles)
+    assert "planilla de canto todavía" in texto and "agenda de Fonoar de hoy" in texto
+    conf.update(sync_canto="2026-12-09T07:00-03:00", ultima_agenda_fonoar="2026-12-09")
+    assert A.alerta_sincronizacion(miercoles) == ""
+    conf["sync_canto"] = "2026-12-08T07:00-03:00"
+    assert "no leyó la planilla de canto desde" in A.alerta_sincronizacion(miercoles)
+
+
+def test_aviso_de_cambios_en_canto(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(A, "avisar", enviados.append)
+    A.aviso_clases_canto({"simulacion": False, "cambios": []})
+    assert enviados == []
+    A.aviso_clases_canto({"simulacion": False, "cambios": ["Lara: nueva clase el 16/12 a las 18:00"]})
+    assert "Lara: nueva clase" in enviados[0]
