@@ -4,7 +4,7 @@
      versiones nuevas publicadas en Vercel.
    - /assets/ (con hash en el nombre, inmutables): caché primero.
    - No intercepta POST/PUT/DELETE ni orígenes externos. */
-const CACHE = 'vocalis-shell-v2';
+const CACHE = 'vocalis-shell-v3';
 const API_ALLOW = [/^\/api\/pacientes(\?|$)/];
 
 self.addEventListener('install', (e) => {
