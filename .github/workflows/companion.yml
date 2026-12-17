@@ -13,7 +13,6 @@ name: Companion (pruebas y apps)
 
 on:
   push:
-    branches: [main]
     paths: ["companion/**", ".github/workflows/companion.yml"]
   pull_request:
     paths: ["companion/**", ".github/workflows/companion.yml"]
