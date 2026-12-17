@@ -9,6 +9,7 @@ import '../app.dart';
 import '../core/finalizar_sesion.dart' show sesionEnCurso, sesionesEnSegundoPlano;
 import '../data/settings_store.dart';
 import '../sync/sincronizar.dart';
+import 'estado_nube.dart';
 import 'finalizar_ui.dart';
 
 const _estadoColor = {
@@ -20,6 +21,17 @@ const _estadoColor = {
   'watching': Colors.purple,
   'synced': Colors.green,
   'error': Colors.red,
+};
+
+const _corto = {
+  'recording': 'INTERRUMPIDA',
+  'ready': 'EN EL EQUIPO',
+  'queued': 'EN EL EQUIPO',
+  'uploading': 'SUBIENDO',
+  'confirming': 'SUBIENDO',
+  'watching': 'PROCESANDO',
+  'synced': 'LISTA',
+  'error': 'SIN SUBIR',
 };
 
 /// Cola persistente: QUEUED/UPLOADING/SYNCED/ERROR, backoff, idempotencia.
@@ -175,7 +187,9 @@ class _SyncScreenState extends State<SyncScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Text('Sincronización', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        Text('Solo Wi-Fi por defecto. SYNCED = el servidor devolvió processed.',
+        Text('Todo lo que grabás queda guardado en este equipo al instante. '
+            'Se sube solo a Vocalis Lab cuando hay internet, y no se borra de acá '
+            'hasta que Vocalis Lab confirma que lo tiene.',
             style: TextStyle(fontSize: 15, color: Theme.of(context).colorScheme.onSurfaceVariant),),
         const SizedBox(height: 12),
         if (_msg != null)
@@ -231,13 +245,17 @@ class _SyncScreenState extends State<SyncScreen> {
                                       color: color.withValues(alpha: 0.12),
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(color: color),),
-                                  child: Text(st.toUpperCase(),
+                                  child: Text(_corto[st] ?? st.toUpperCase(),
                                       style: TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.bold,
                                           color: color,),),
                                 ),
-                                const SizedBox(width: 8),
+                              ],),
+                              const SizedBox(height: 6),
+                              Text(estadoLegible(st, error: err),
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),),
+                              Row(children: [
                                 Expanded(
                                   child: Text('${s['device_session_id']}',
                                       style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),),

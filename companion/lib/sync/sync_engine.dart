@@ -73,6 +73,9 @@ class SyncEngine {
       throw const SyncPendiente('Sin emparejar');
     }
     final payload = await store.payloadParaServidor(deviceSessionId);
+    // Si una pasada anterior ya la dejó en el servidor, no se sube ni se
+    // reprocesa otra vez: solo se mira cómo está.
+    if (await _resueltaEnServidor(deviceSessionId)) return;
     try {
       // 1. Despertar + crear/actualizar sesión (idempotente).
       await store.estado(deviceSessionId, 'uploading');
@@ -102,9 +105,7 @@ class SyncEngine {
         );
       }
       // 4. Confirmar → el servidor encola el procesamiento.
-      await _conBackoff(
-          () => api.confirmUpload({'device_session_id': deviceSessionId, 'kind': 'session_audio'}),
-          paso: 'confirm',);
+      if (await _confirmarAudio(deviceSessionId)) return;
       await store.estado(deviceSessionId, 'watching');
       // 5. Seguimiento hasta processed/error (máx. 30 min).
       await _esperarProcesado(deviceSessionId, serverId);
@@ -139,6 +140,7 @@ class SyncEngine {
     if (token == null || token.isEmpty) {
       throw const SyncPendiente('Sin emparejar');
     }
+    if (await _resueltaEnServidor(deviceSessionId)) return;
     try {
       await store.estado(deviceSessionId, 'uploading');
       await _conBackoff(() => api.health(), paso: 'health');
@@ -151,9 +153,7 @@ class SyncEngine {
         path: audioPath,
         mime: audioMime,
       );
-      await _conBackoff(
-          () => api.confirmUpload({'device_session_id': deviceSessionId, 'kind': 'session_audio'}),
-          paso: 'confirm',);
+      if (await _confirmarAudio(deviceSessionId)) return;
       await store.estado(deviceSessionId, 'watching');
       await _esperarProcesado(deviceSessionId, serverId);
     } on ApiException catch (e) {
@@ -164,6 +164,52 @@ class SyncEngine {
       await store.estado(deviceSessionId, 'error', error: '$e');
       rethrow;
     }
+  }
+
+  /// Confirma el audio principal. Devuelve true si el servidor responde que la
+  /// sesión ya estaba procesada (una pasada anterior llegó hasta el final):
+  /// entonces queda SYNCED sin reprocesar ni marcar error.
+  Future<bool> _confirmarAudio(String deviceSessionId) async {
+    final ya = await _conBackoff<bool>(() async {
+      try {
+        await api.confirmUpload(
+            {'device_session_id': deviceSessionId, 'kind': 'session_audio'},);
+        return false;
+      } on ApiException catch (e) {
+        if (esYaProcesada(e)) return true;
+        rethrow;
+      }
+    }, paso: 'confirm',);
+    if (ya) await store.estado(deviceSessionId, 'synced');
+    return ya;
+  }
+
+  /// Antes de subir otra vez una sesión que ya tiene id del servidor, mira su
+  /// estado: `processed` → SYNCED; si ya se había confirmado (WATCHING) y el
+  /// servidor la sigue procesando, solo sigue esperando. Devuelve true si no
+  /// hace falta subir nada. Ante cualquier duda (sin red, error) devuelve
+  /// false y la sesión se sube como siempre, que es idempotente.
+  Future<bool> _resueltaEnServidor(String deviceSessionId) async {
+    final fila = await store.leer(deviceSessionId);
+    final serverId = '${fila?['server_session_id'] ?? ''}';
+    if (serverId.isEmpty) return false;
+    final local = '${fila?['status'] ?? ''}';
+    final String st;
+    try {
+      final d = await api.getSession(serverId);
+      st = (d['status'] ?? d['sesion']?['status'] ?? '').toString();
+    } catch (_) {
+      return false;
+    }
+    if (st == 'processed') {
+      await store.estado(deviceSessionId, 'synced');
+      return true;
+    }
+    if (local == 'watching' && st != 'error' && st.isNotEmpty) {
+      await _esperarProcesado(deviceSessionId, serverId);
+      return true;
+    }
+    return false;
   }
 
   Future<void> _subirArchivo({
@@ -259,6 +305,10 @@ class SyncEngine {
     }
   }
 }
+
+/// 409 del confirm cuando la sesión ya terminó de procesarse en el servidor.
+bool esYaProcesada(ApiException e) =>
+    e.status == 409 && e.message.toLowerCase().contains('procesada');
 
 class SyncPendiente implements Exception {
   final String message;

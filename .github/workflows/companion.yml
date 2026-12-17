@@ -1,0 +1,99 @@
+# Vocalis Companion: pruebas y armado de las apps.
+#
+# - pruebas: flutter analyze + flutter test (Linux).
+# - windows: arma la app de Windows y le suma ffmpeg.exe (para comprimir el
+#   audio antes de subirlo) y las DLL de Visual C++, así funciona en cualquier
+#   PC con Windows 10/11 sin instalar nada aparte. Queda para descargar como
+#   "VocalisCompanion-Windows" en la pestaña Actions (30 días).
+# - android: comprueba que el APK compila. NO se publica: el APK que se instala
+#   en el teléfono se arma en la PC de siempre (misma firma), porque uno firmado
+#   acá no se puede instalar encima del actual sin desinstalarlo, y desinstalar
+#   borra las sesiones que todavía no subieron.
+name: Companion (pruebas y apps)
+
+on:
+  push:
+    branches: [main]
+    paths: ["companion/**", ".github/workflows/companion.yml"]
+  pull_request:
+    paths: ["companion/**", ".github/workflows/companion.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: companion
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  windows:
+    needs: pruebas
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Sumar ffmpeg y Visual C++ junto al .exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = "build/windows/x64/runner/Release"
+          # ffmpeg "essentials" de gyan.dev (el que enlaza ffmpeg.org para Windows),
+          # verificado con su sha256 publicado.
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          $esperado = (Invoke-WebRequest "$url.sha256").Content.Trim().Split(" ")[0].ToLower()
+          $real = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($esperado -ne $real) { throw "sha256 de ffmpeg no coincide" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
+          $exe = Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $exe.FullName "$rel/ffmpeg.exe"
+          $lic = Get-ChildItem ffmpeg_tmp -Recurse -Filter LICENSE | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName "$rel/ffmpeg-LICENSE.txt" }
+          # Runtime de Visual C++ al lado del .exe (despliegue local permitido por Microsoft).
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:WINDIR/System32/$dll" "$rel/$dll"
+          }
+          & "$rel/ffmpeg.exe" -version | Select-Object -First 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VocalisCompanion-Windows
+          path: companion/build/windows/x64/runner/Release/
+          retention-days: 30
+
+  android:
+    needs: pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Galaxy A02: 32 bits (armeabi-v7a). Solo se comprueba que compila.
+      - run: flutter build apk --release --target-platform android-arm

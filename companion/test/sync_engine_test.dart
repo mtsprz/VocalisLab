@@ -10,6 +10,7 @@ class FakeApi implements CompanionApi {
   final List<String> calls = [];
   int healthFails = 0;
   bool conflict409 = false;
+  bool confirmYaProcesada = false;
   String pollStatus = 'processed';
   int uploads = 0;
 
@@ -44,6 +45,9 @@ class FakeApi implements CompanionApi {
   @override
   Future<Map<String, dynamic>> confirmUpload(Map<String, dynamic> payload) async {
     calls.add('confirm');
+    if (confirmYaProcesada) {
+      throw ApiException(409, 'Sesión ya procesada (usá reprocesar:true)');
+    }
     return {'ok': true, 'status': 'uploaded'};
   }
 
@@ -167,7 +171,65 @@ void main() {
       expect(tus.calls, contains('upload@500'));
       await dir.delete(recursive: true);
     });
+
+    test('sesión ya procesada en una pasada anterior: SYNCED sin volver a subir', () async {
+      final api = FakeApi()..pollStatus = 'processed';
+      final tus = FakeTus();
+      final fake = _StoreFake({'device_session_id': 'ds-4'},
+          fila: {'status': 'error', 'server_session_id': 'srv-1'},);
+      final eng = SyncEngine(
+        api: api, tus: tus, store: fake,
+        leerToken: () async => 'tok', hayRed: () async => true,
+        backoffSeconds: const [0, 0, 0, 0],);
+      await eng.sincronizar('ds-4', {'audioPath': '/no-existe', 'wifiOnly': false});
+      expect(fake.estados.last, 'synced');
+      expect(api.calls, isNot(contains('confirm')));
+      expect(tus.calls, isEmpty);
+    });
+
+    test('confirm 409 "ya procesada" queda SYNCED, no ACCION_REQUERIDA', () async {
+      final dir = await Directory.systemTemp.createTemp('synctest5');
+      final audio = File('${dir.path}/s.m4a');
+      await audio.writeAsBytes(List<int>.filled(100, 1));
+      final api = FakeApi()..confirmYaProcesada = true;
+      final fake = _StoreFake({'device_session_id': 'ds-5'});
+      final eng = SyncEngine(
+        api: api, tus: FakeTus(), store: fake,
+        leerToken: () async => 'tok', hayRed: () async => true,
+        backoffSeconds: const [0, 0, 0, 0],);
+      await eng.sincronizar('ds-5', {'audioPath': audio.path, 'audioMime': 'audio/mp4', 'wifiOnly': false});
+      expect(fake.estados.last, 'synced');
+      expect(fake.ultimoError, isEmpty);
+      expect(api.calls.where((c) => c == 'confirm').length, 1);
+      await dir.delete(recursive: true);
+    });
+
+    test('WATCHING con el servidor procesando: solo sigue esperando, no reconfirma', () async {
+      final api = _ApiProcesando();
+      final tus = FakeTus();
+      final fake = _StoreFake({'device_session_id': 'ds-6'},
+          fila: {'status': 'watching', 'server_session_id': 'srv-6'},);
+      final eng = SyncEngine(
+        api: api, tus: tus, store: fake,
+        leerToken: () async => 'tok', hayRed: () async => true,
+        backoffSeconds: const [0, 0, 0, 0],);
+      await eng.sincronizar('ds-6', {'audioPath': '/no-existe', 'wifiOnly': false});
+      expect(fake.estados.last, 'synced');
+      expect(api.calls, isNot(contains('confirm')));
+      expect(api.calls, isNot(contains('sessions')));
+      expect(tus.calls, isEmpty);
+    }, timeout: const Timeout(Duration(seconds: 30)),);
   });
+}
+
+/// Servidor que la primera vez dice "processing" y después "processed".
+class _ApiProcesando extends FakeApi {
+  int _n = 0;
+  @override
+  Future<Map<String, dynamic>> getSession(String id) async {
+    calls.add('poll');
+    return {'ok': true, 'status': _n++ == 0 ? 'processing' : 'processed'};
+  }
 }
 
 /// Doble mínimo del SessionStore (solo lo que usa el engine).
@@ -179,7 +241,13 @@ class _StoreFake implements SessionStore {
   final List<String> estados = [];
   String ultimoError = '';
 
-  _StoreFake(this.payload);
+  /// Fila local (estado y id del servidor de una pasada anterior).
+  Map<String, dynamic>? fila;
+
+  _StoreFake(this.payload, {this.fila});
+
+  @override
+  Future<Map<String, dynamic>?> leer(String id) async => fila;
 
   @override
   Future<Map<String, dynamic>> payloadParaServidor(String id) async => payload;

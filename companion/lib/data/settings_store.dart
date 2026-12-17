@@ -21,8 +21,13 @@ class AppSettings {
   /// Tema: 'sistema' (sigue al teléfono/PC), 'claro' u 'oscuro' (modo noche).
   String tema;
 
+  /// Versión del archivo de ajustes. En la 2 "solo Wi-Fi" pasó a venir
+  /// apagado: con solo Wi-Fi, en el consultorio con datos móviles las
+  /// sesiones quedaban sin subir.
+  static const int version = 2;
+
   AppSettings({
-    this.wifiOnly = true,
+    this.wifiOnly = false,
     this.localRetentionDays = 30,
     this.vozFonoHz,
     this.vozFonoSdSt,
@@ -43,8 +48,11 @@ class AppSettings {
       final f = await _file();
       if (!await f.exists()) return AppSettings();
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      // Antes de la versión 2 el "solo Wi-Fi" venía prendido de fábrica y
+      // se guardaba así aunque nadie lo eligiera: se apaga una vez.
+      final v = (m['ajustesVersion'] as int?) ?? 1;
       return AppSettings(
-        wifiOnly: (m['wifiOnly'] as bool?) ?? true,
+        wifiOnly: v >= 2 ? ((m['wifiOnly'] as bool?) ?? false) : false,
         localRetentionDays: (m['localRetentionDays'] as int?) ?? 30,
         vozFonoHz: (m['vozFonoHz'] as num?)?.toDouble(),
         vozFonoSdSt: (m['vozFonoSdSt'] as num?)?.toDouble(),
@@ -59,9 +67,14 @@ class AppSettings {
     }
   }
 
+  /// Guarda de forma atómica: escribe un temporal y lo renombra, así un
+  /// corte de luz a mitad de la escritura no deja el archivo roto (y no se
+  /// pierde el perfil "Mi voz").
   Future<void> save() async {
     final f = await _file();
-    await f.writeAsString(jsonEncode({
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(jsonEncode({
+      'ajustesVersion': version,
       'wifiOnly': wifiOnly,
       'localRetentionDays': localRetentionDays,
       if (vozFonoHz != null) 'vozFonoHz': vozFonoHz,
@@ -71,6 +84,7 @@ class AppSettings {
             vozFonoHuella!.offsetInBytes, vozFonoHuella!.lengthInBytes,),),
       if (vozFonoModelo != null) 'vozFonoModelo': vozFonoModelo,
       'tema': tema,
-    }),);
+    }), flush: true,);
+    await tmp.rename(f.path);
   }
 }

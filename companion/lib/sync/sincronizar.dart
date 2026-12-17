@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -84,6 +85,7 @@ Future<void> sincronizarSesion(Deps deps, String dsid) async {
   if (dsid == sesionEnCurso || sesionesEnSegundoPlano.contains(dsid)) return;
   if (!_enCurso.add(dsid)) return;
   final tmp = await _tmpDir(dsid);
+  cambiosSync.value++;
   try {
     final fila = await deps.store.leer(dsid);
     if (fila == null) return;
@@ -125,10 +127,13 @@ Future<void> sincronizarSesion(Deps deps, String dsid) async {
 }
 
 /// Sincroniza todo lo pendiente. Devuelve (ok, con error, último error).
-Future<(int, int, String?)> sincronizarPendientes(Deps deps) async {
+/// [auto]: pasada automática; saltea las sesiones que esperan una acción del
+/// profesional (p. ej. marcar consentimiento), que reintentar no arregla.
+Future<(int, int, String?)> sincronizarPendientes(Deps deps, {bool auto = false}) async {
   var ok = 0, fail = 0;
   String? ultimo;
   for (final s in await deps.store.pendientes()) {
+    if (auto && '${s['error_detail'] ?? ''}'.startsWith('ACCION_REQUERIDA:')) continue;
     try {
       await sincronizarSesion(deps, '${s['device_session_id']}');
       ok++;
@@ -145,7 +150,7 @@ void sincronizarEnFondo(Deps deps, [String? dsid]) {
   Future<void> correr() async {
     try {
       if (dsid == null) {
-        await sincronizarPendientes(deps);
+        await sincronizarPendientes(deps, auto: true);
       } else {
         await sincronizarSesion(deps, dsid);
       }
@@ -212,4 +217,24 @@ Future<String> importarArchivo(
   cambiosSync.value++;
   sincronizarEnFondo(deps, dsid);
   return dsid;
+}
+
+/// Reintento automático mientras la app está abierta (en Windows es la única
+/// forma; en Android se suma a la tarea de fondo cada 15 min): cada
+/// [cada] y apenas vuelve la conexión. Devuelve una función para apagarlo.
+VoidCallback iniciarReintentosAutomaticos(
+  Deps deps, {
+  Duration cada = const Duration(minutes: 3),
+}) {
+  final timer = Timer.periodic(cada, (_) => sincronizarEnFondo(deps));
+  StreamSubscription<List<ConnectivityResult>>? sub;
+  try {
+    sub = Connectivity().onConnectivityChanged.listen((r) {
+      if (r.any((c) => c != ConnectivityResult.none)) sincronizarEnFondo(deps);
+    });
+  } catch (_) {}
+  return () {
+    timer.cancel();
+    sub?.cancel();
+  };
 }
