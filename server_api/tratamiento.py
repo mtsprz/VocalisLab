@@ -1,12 +1,15 @@
 """Tratamiento clínico: número de sesión y asistencia.
 
-Fonoar marca en su mail EVAL (evaluación = primera sesión) y TTO
-(tratamiento = cualquier otra). Un tratamiento son, en general, 8 sesiones
-contando la evaluación. Acá se numeran las sesiones de cada paciente clínico
+Fonoar marca en su mail EVAL (evaluación = primer encuentro) y TTO
+(tratamiento = cualquier otro). Un tratamiento es la evaluación MÁS, en
+general, 8 sesiones de tratamiento (9 encuentros): la evaluación no es una
+sesión de tratamiento. Acá se numeran las sesiones de cada paciente clínico
 a partir de sus turnos:
 
-- Una evaluación (o «primera vez») abre un tratamiento nuevo: es la sesión 1.
-- Cada turno siguiente que no sea falta ni cancelación es la sesión siguiente.
+- Una evaluación (o «primera vez») abre un tratamiento nuevo. Queda marcada
+  como evaluación (numero = 0, es_evaluacion = True) y no consume número.
+- Cada turno siguiente que no sea falta ni cancelación es la sesión siguiente
+  (la primera después de la evaluación es la sesión 1 de 8).
 - Faltas (no_asistio) y cancelaciones no consumen número: quedan contadas
   aparte.
 - Si el paciente ya venía de antes (su primer turno registrado es un TTO),
@@ -54,13 +57,14 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         dt = a_ar(t["fecha_hora"])
         estado = t.get("estado") or "programado"
         item = {"turno_id": t.get("id"), "fecha_hora": t["fecha_hora"], "tipo": t.get("tipo"),
-                "estado": estado, "numero": None, "ciclo": ciclo}
+                "estado": estado, "numero": None, "ciclo": ciclo, "es_evaluacion": False}
         if estado in ("cancelado", "no_asistio"):
             item["condicion"] = CONDICION[estado]
         else:
             if t.get("tipo") in TIPOS_INICIO:
                 ciclo += 1
-                numero, conocido = 1, True
+                numero, conocido = 0, True
+                item["es_evaluacion"] = True
             else:
                 numero += 1
             item["ciclo"] = ciclo
@@ -87,15 +91,18 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         "proximas": sum(1 for s in del_ciclo if s["condicion"] == "próxima"),
         "ultima_numero": hechas[-1]["numero"] if hechas else 0,
         "maximo_agendado": numeradas[-1]["numero"] if numeradas else 0,
-        "empezo_con_evaluacion": bool(del_ciclo and any(s["tipo"] in TIPOS_INICIO and s["numero"] == 1
-                                                        for s in del_ciclo)),
+        "empezo_con_evaluacion": any(s.get("es_evaluacion") for s in del_ciclo),
+        "evaluacion_turno_id": next((s["turno_id"] for s in del_ciclo if s.get("es_evaluacion")), None),
+        "evaluacion_fecha": next((s["fecha_hora"] for s in del_ciclo if s.get("es_evaluacion")), None),
     }
     actual["restantes"] = max(0, plan - actual["maximo_agendado"]) if actual["conocido"] else None
     return {"sesiones": sesiones, "actual": actual}
 
 
 def etiqueta(sesion: dict, plan: int = PLAN_SESIONES) -> str:
-    """«sesión 3 de 8» / «3ª registrada» / «faltó»."""
+    """«evaluación» / «sesión 3 de 8» / «3ª registrada» / «faltó»."""
+    if sesion and sesion.get("es_evaluacion") and sesion.get("numero") is not None:
+        return "evaluación"
     if not sesion or not sesion.get("numero"):
         return (sesion or {}).get("condicion") or ""
     if sesion.get("conocido"):

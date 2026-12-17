@@ -99,7 +99,7 @@ export default function TargetPacienteCard({
               )}
               {!canto && turno.sesion && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
-                  title="Número de sesión del tratamiento (la evaluación es la 1; faltas y cancelaciones no cuentan)">
+                  title="Número de sesión del tratamiento (la evaluación va aparte; faltas y cancelaciones no cuentan)">
                   {turno.sesion}
                 </span>
               )}

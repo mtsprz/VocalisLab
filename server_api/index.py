@@ -401,6 +401,8 @@ from voz_guia import router as voz_guia_router
 app.include_router(voz_guia_router)
 from tratamiento import router as tratamiento_router
 app.include_router(tratamiento_router)
+from protocolo import router as protocolo_router
+app.include_router(protocolo_router)
 from canto import router as canto_router
 app.include_router(canto_router)
 try:

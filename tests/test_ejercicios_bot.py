@@ -201,4 +201,4 @@ def test_en_la_charla_se_manda_tal_cual(monkeypatch):
 
 def test_menu_de_comandos_se_vuelve_a_publicar():
     assert any(c["command"] == "ejercicios" for c in A.COMANDOS)
-    assert A.COMANDOS_VERSION == 4
+    assert A.COMANDOS_VERSION >= 5

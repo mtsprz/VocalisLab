@@ -1326,6 +1326,29 @@ def _ultima_evolucion(paciente_id: str, antes_de: str) -> str:
     return ""
 
 
+def _protocolo_turno(turno: dict):
+    """Protocolo del centro para el turno de un paciente clínico (None si no aplica o falla).
+    Reglas en el código: no pasa por ningún modelo."""
+    if not turno.get("paciente_id") or not turno.get("atencion", "paciente").startswith("paciente"):
+        return None
+    try:
+        from protocolo import estado_paciente
+        return estado_paciente(turno["paciente_id"], turno_id=turno.get("turno_id") or "")
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def protocolo_lineas(est) -> list:
+    from protocolo import lineas
+    return lineas(est)
+
+
+def protocolo_botones(est) -> list:
+    from protocolo import botones
+    return botones(est, (est or {}).get("paciente_id") or "")
+
+
 def texto_previa(turno: dict, minutos: int) -> str:
     if not turno.get("atencion", "paciente").startswith("paciente"):
         # Alumno de canto: no es un paciente clínico, sin datos clínicos.
@@ -1363,6 +1386,10 @@ def texto_previa(turno: dict, minutos: int) -> str:
                       f"{tr.get('canceladas', 0)} canceladas"
                       + (f", quedan {tr['restantes']} de {tr['plan']}" if tr.get("restantes") is not None
                          else " (falta saber cuántas sesiones tuvo antes de la app)"))
+    est = _protocolo_turno(turno)
+    if est:
+        lineas.append(f"• Marco: {est['marco']}")
+        lineas += protocolo_lineas(est)
     evo = _ultima_evolucion(turno["paciente_id"], turno.get("fecha_hora") or _ahora().isoformat()) \
         if turno.get("paciente_id") else ""
     if evo:
@@ -1461,7 +1488,7 @@ HERRAMIENTAS.update({
     "audios_recientes": (h_audios_recientes, "Análisis acústicos del paciente en orden (audios de WhatsApp, "
                                              "consultorio): para ver la evolución semana a semana. args: {paciente_id}"),
     "tratamiento": (h_tratamiento, "Sesiones del tratamiento clínico de un paciente: número de sesión (la "
-                                   "evaluación es la 1; en general son 8), asistió/faltó/canceló/sin confirmar. "
+                                   "evaluación va aparte y después vienen en general 8 de tratamiento), asistió/faltó/canceló/sin confirmar. "
                                    "args: {paciente_id}"),
     "huecos_libres": (h_huecos, "Horarios libres de la agenda según el horario de atención, turnos y bloqueos "
                                 "(también lista los bloqueos con su bloqueo_id). args: {desde?, hasta?: como "
@@ -1568,7 +1595,7 @@ def _sistema() -> str:
         "trae 'atencion'. Si Matías pregunta por pacientes, hablá solo de pacientes clínicos y mencioná las "
         "clases de canto aparte, nunca como pacientes. Si la agenda trae 'aviso' (la agenda de Fonoar de "
         "ese día aún no llegó), decilo en vez de afirmar que no hay pacientes.\n"
-        "- Tratamiento: en Fonoar EVAL = evaluación (sesión 1) y TTO = tratamiento; en general son 8 "
+        "- Tratamiento: en Fonoar EVAL = evaluación (aparte, no es sesión de tratamiento) y TTO = tratamiento; en general son 8 "
         "sesiones. Cada turno clínico trae 'sesion' («sesión 3 de 8», o «3ª registrada» si falta saber "
         "cuántas tuvo antes de la app: preguntalo y usá fijar_sesion). Para marcar asistencia usá "
         "estado_turno (completado = vino, no_asistio = faltó, cancelado = canceló).\n\n"
@@ -1842,11 +1869,13 @@ AYUDA = (
     "• Ejercicios: «/ejercicios Ana Gómez» (paciente cargado) o «/ejercicios nódulos bilaterales, docente, "
     "GRBAS G2R1B1» (caso libre, sin nombres ni contacto). Te sugiero ejercicios del Cuadernillo con el porqué, "
     "la dosis, las precauciones y la fuente, para que evalúes vos.\n"
-    "• Antes de cada turno te mando un resumen del paciente.\n\n"
-    "Comandos: /hoy /manana /semana /huecos /pendientes /repaso /ejercicios /ayuda"
+    "• Antes de cada turno te mando un resumen del paciente, con lo que falta del protocolo de su centro "
+    "(en Fonoar: indicaciones de la evaluación y análisis acústico antes del alta) y botones para marcarlo.\n"
+    "• Protocolo: «/protocolo» te dice qué falta en los pacientes de los próximos 7 días.\n\n"
+    "Comandos: /hoy /manana /semana /huecos /pendientes /repaso /protocolo /ejercicios /ayuda"
 )
 
-COMANDOS_VERSION = 4  # subir cuando cambia la lista, para volver a publicarla en Telegram
+COMANDOS_VERSION = 5  # subir cuando cambia la lista, para volver a publicarla en Telegram
 
 COMANDOS = [
     {"command": "hoy", "description": "Turnos de hoy"},
@@ -1855,6 +1884,7 @@ COMANDOS = [
     {"command": "huecos", "description": "Horarios libres de hoy y mañana"},
     {"command": "pendientes", "description": "Qué falta completar de los próximos pacientes"},
     {"command": "repaso", "description": "Repaso clínico de los pacientes de hoy"},
+    {"command": "protocolo", "description": "Qué falta del protocolo en los próximos pacientes"},
     {"command": "ejercicios", "description": "Ejercicios sugeridos para un paciente o un diagnóstico"},
     {"command": "ayuda", "description": "Qué puede hacer el asistente"},
 ]
@@ -1938,6 +1968,8 @@ def comando(texto: str):
         return _texto_pendientes()
     if cmd == "/repaso":
         return repaso_del_dia() or "Hoy no hay turnos para repasar."
+    if cmd == "/protocolo":
+        return texto_protocolo()
     if cmd == "/ejercicios":
         return texto_ejercicios(texto.split(None, 1)[1] if len(texto.split(None, 1)) > 1 else "")
     return None
@@ -2057,9 +2089,25 @@ def repaso_del_dia(llm=None, fecha: str = "") -> str:
         texto = "🩺 Pacientes: " + agenda["aviso"].split(": no digas")[0] + "."
     else:
         texto = "🩺 Hoy no hay pacientes clínicos."
+    if clinicos:
+        bloque = texto_protocolo_turnos(clinicos)
+        if bloque:
+            texto += "\n\n" + bloque
     if canto:
         texto += f"\n\n🎤 Clases de canto ({len(canto)}):\n" + "\n".join(_lineas_turnos(canto, False, True))
     return texto
+
+
+def texto_protocolo_turnos(turnos: list) -> str:
+    """Bloque «📋 Protocolo» armado en el código (sin modelo): qué falta por paciente."""
+    partes = []
+    for t in turnos:
+        est = _protocolo_turno(t)
+        ls = protocolo_lineas(est)
+        if ls:
+            quien = f"{t['cuando'][-5:]} {t.get('paciente') or '?'}" + (f" ({t['sesion']})" if t.get("sesion") else "")
+            partes.append(quien + "\n" + "\n".join(x if x.startswith("•") else "• " + x for x in ls))
+    return ("📋 Protocolo, qué falta:\n" + "\n".join(partes)) if partes else ""
 
 
 # ─── Asistencia: «¿vino?» al terminar cada turno ───────────────────────
@@ -2133,13 +2181,41 @@ def registrar_asistencia(turno_id: str, codigo: str) -> str:
             tr = tratamiento_paciente(t["paciente_id"])
             s = next((x for x in tr["sesiones"] if x["turno_id"] == turno_id), None)
             a = tr["actual"]
-            extra = (f" ({etiqueta(s, a['plan'])})" if s and s.get("numero") else "") + \
+            extra = (f" ({etiqueta(s, a['plan'])})" if s and (s.get("numero") or s.get("es_evaluacion")) else "") + \
                     f". Tratamiento: {a['asistidas']} asistidas, {a['faltas']} faltas"
             if a.get("restantes") is not None:
                 extra += f", quedan {a['restantes']} de {a['plan']}"
     except Exception:
         traceback.print_exc()
     return f"{txt.split(' ', 1)[0]} {nombre}, {_fecha_txt(t['fecha_hora'])}: {txt.split(' ', 1)[1].lower()}{extra}."
+
+
+def registrar_protocolo(paciente_id: str, codigo: str) -> str:
+    """Botón «Ya tengo el análisis» / «Ya anoté las indicaciones» / «Ya lo derivé al ORL»."""
+    from protocolo import CODIGOS, PROTOCOLOS, marcar
+    paso = CODIGOS.get(codigo)
+    if not paso:
+        return "No reconozco ese paso."
+    marcar(paciente_id, paso)
+    texto = next(p["texto"] for prot in PROTOCOLOS.values() for p in prot["pasos"] if p["id"] == paso)
+    return f"✅ Anotado para {_nombre_paciente(paciente_id)}: {texto[0].lower() + texto[1:]}."
+
+
+def texto_protocolo(dias: int = 7) -> str:
+    """/protocolo: qué falta del protocolo en los pacientes clínicos de los próximos días."""
+    hoy = _ahora().date()
+    ag = h_agenda(hoy.isoformat(), (hoy + timedelta(days=dias - 1)).isoformat())
+    vistos, turnos = set(), []
+    for t in ag.get("turnos") or []:
+        if (t.get("estado") != "cancelado" and t.get("atencion", "paciente").startswith("paciente")
+                and t.get("paciente_id") and t["paciente_id"] not in vistos):
+            vistos.add(t["paciente_id"])
+            turnos.append(t)
+    if not turnos:
+        return f"No hay pacientes clínicos en los próximos {dias} días."
+    bloque = texto_protocolo_turnos(turnos)
+    return bloque.replace("📋 Protocolo, qué falta:", f"📋 Protocolo, próximos {dias} días:") if bloque else \
+        f"Los {len(turnos)} pacientes de los próximos {dias} días tienen el protocolo al día."
 
 
 # ─── Rutas ─────────────────────────────────────────────────────────────
@@ -2235,6 +2311,19 @@ def _procesar_callback(cb: dict) -> None:
         except Exception as e:
             traceback.print_exc()
             enviar(f"No pude registrarlo ({str(e)[:120]}). Probá de nuevo o marcalo en la agenda.", chat_id)
+        return
+    m = re.fullmatch(r"pr:([a-z]):([0-9a-f-]{8,})", datos)
+    if m:  # protocolo: marca un paso que pasó en papel y saca ese botón
+        filas = (((cb.get("message") or {}).get("reply_markup") or {}).get("inline_keyboard") or [])
+        quedan = [f for f in filas if not any(b.get("callback_data") == datos for b in f)]
+        if msg_id:
+            _tg("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id,
+                                           "reply_markup": {"inline_keyboard": quedan}})
+        try:
+            enviar(registrar_protocolo(m.group(2), m.group(1)), chat_id)
+        except Exception as e:
+            traceback.print_exc()
+            enviar(f"No pude anotarlo ({str(e)[:120]}). Probá de nuevo o marcalo en la ficha.", chat_id)
         return
     tipo, pid = datos.split(":", 1)
     if msg_id:  # saca los botones para que no se toque dos veces
@@ -2382,7 +2471,12 @@ async def previa(tareas: BackgroundTasks):
     def _enviar():
         for t, minutos in pendientes:
             try:
-                enviar(texto_previa(t, minutos))
+                texto = texto_previa(t, minutos)
+                botones = protocolo_botones(_protocolo_turno(t))
+                if botones:
+                    _responder(chat_vinculado(), {"texto": texto, "botones": botones})
+                else:
+                    enviar(texto)
             except Exception:
                 traceback.print_exc()
         try:  # turnos que ya terminaron: ¿vino, faltó o canceló?

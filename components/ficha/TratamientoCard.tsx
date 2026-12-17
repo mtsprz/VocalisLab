@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 
 /**
- * Tratamiento del paciente: sesiones numeradas (la evaluación es la 1; en
- * general son 8), con asistencia. Faltas y cancelaciones no consumen número.
+ * Tratamiento del paciente: la evaluación va aparte y después vienen las
+ * sesiones de tratamiento numeradas (en general 8: 9 encuentros en total), con
+ * asistencia. Faltas y cancelaciones no consumen número.
+ * Abajo, el protocolo del centro (Fonoar o tu práctica): qué falta y casillas
+ * para marcar lo que pasa en papel.
  * Si el paciente ya venía de antes de la app, se fija el número real de una
  * sesión y las demás se recalculan.
  */
@@ -17,11 +20,23 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
   const [tr, setTr] = useState<any | null>(null);
   const [error, setError] = useState('');
   const [fijar, setFijar] = useState<{ turno_id: string; numero: string } | null>(null);
+  const [prot, setProt] = useState<any | null>(null);
 
   const cargar = () => fetch(`${BACKEND_URL}/api/tratamiento/${pacienteId}`)
     .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.detail || `Error ${r.status}`); setTr(j); setError(''); })
     .catch(e => setError(e.message));
-  useEffect(() => { cargar(); }, [pacienteId]); // eslint-disable-line
+  const cargarProtocolo = () => fetch(`${BACKEND_URL}/api/protocolo/${pacienteId}`)
+    .then(async r => (r.ok ? setProt(await r.json()) : setProt(null)))
+    .catch(() => setProt(null));
+  useEffect(() => { cargar(); cargarProtocolo(); }, [pacienteId]); // eslint-disable-line
+
+  const marcarPaso = async (paso: string, hecho: boolean) => {
+    const r = await fetch(`${BACKEND_URL}/api/protocolo/${pacienteId}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paso, hecho }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.detail || 'No se pudo guardar');
+    setProt(j);
+  };
 
   const ajustar = async (cuerpo: any) => {
     const r = await fetch(`${BACKEND_URL}/api/tratamiento/${pacienteId}`, {
@@ -35,7 +50,7 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
     fd.append('estado', estado);
     const r = await fetch(`${BACKEND_URL}/api/turnos/${turnoId}`, { method: 'PUT', body: fd });
     if (!r.ok) alert('No se pudo marcar el turno.');
-    cargar();
+    cargar(); cargarProtocolo();
   };
 
   if (error) return <p className="text-xs text-red-500">Tratamiento: {error}</p>;
@@ -64,7 +79,7 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
             {delCiclo.map((s: any) => (
               <div key={s.turno_id} className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${COLOR[s.condicion] || ''}`}
                 title={`${new Date(s.fecha_hora).toLocaleString('es-AR')} · ${s.tipo} · ${s.condicion}`}>
-                {s.numero ? (relativo ? `${s.numero}ª reg.` : `${s.numero}/${plan}`) : (s.condicion === 'faltó' ? 'Faltó' : 'Canc.')}
+                {s.es_evaluacion ? 'Eval.' : s.numero ? (relativo ? `${s.numero}ª reg.` : `${s.numero}/${plan}`) : (s.condicion === 'faltó' ? 'Faltó' : 'Canc.')}
                 <span className="opacity-80 ml-1">{new Date(s.fecha_hora).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })}</span>
                 {s.condicion === 'sin confirmar' && (
                   <span className="ml-1 inline-flex gap-0.5">
@@ -87,7 +102,7 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
                 La sesión del
                 <select value={fijar.turno_id} onChange={e => setFijar({ ...fijar, turno_id: e.target.value })}
                   className="px-1 py-0.5 rounded border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800">
-                  {delCiclo.filter((s: any) => s.numero).map((s: any) => (
+                  {delCiclo.filter((s: any) => s.numero && !s.es_evaluacion).map((s: any) => (
                     <option key={s.turno_id} value={s.turno_id}>{new Date(s.fecha_hora).toLocaleDateString('es-AR')}</option>))}
                 </select>
                 fue la número
@@ -106,9 +121,34 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
                   .map(n => <option key={n} value={n}>{n} sesiones</option>)}
               </select>
             </span>
-            <span>La evaluación es la sesión 1; faltas y cancelaciones no cuentan.</span>
+            <span>La evaluación va aparte; faltas y cancelaciones no cuentan.</span>
           </div>
         </>
+      )}
+      {prot && (
+        <div className={`mt-4 rounded-xl p-3 border ${prot.protocolo === 'fonoar'
+          ? 'border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30'
+          : 'border-violet-300 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/30'}`}>
+          <h4 className="text-xs font-bold text-slate-900 dark:text-white">{prot.nombre}</h4>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 mb-2">{prot.terapeutica}</p>
+          {(prot.avisos || []).map((a: string) => (
+            <p key={a} className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1">{a}</p>
+          ))}
+          <ul className="space-y-1">
+            {(prot.pasos || []).map((p: any) => (
+              <li key={p.id} className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-200">
+                {p.como === 'lo veo en la app' ? (
+                  <span className="w-4 text-emerald-600" title="La app lo ve sola">✓</span>
+                ) : (
+                  <input type="checkbox" checked={p.hecho} disabled={!p.boton}
+                    onChange={e => marcarPaso(p.id, e.target.checked)} />
+                )}
+                <span className={p.urgente ? 'font-bold text-red-600' : p.hecho ? 'line-through opacity-60' : ''}>{p.texto}</span>
+                {p.como && p.como !== 'lo veo en la app' && <span className="opacity-60">({p.como})</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

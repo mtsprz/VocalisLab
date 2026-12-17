@@ -17,19 +17,22 @@ def _t(i, fecha, tipo="terapia", estado="completado"):
     return {"id": f"t{i}", "fecha_hora": f"{fecha}T09:30:00-03:00", "tipo": tipo, "estado": estado}
 
 
-def test_evaluacion_es_la_1_y_faltas_no_consumen_numero():
+def test_evaluacion_va_aparte_y_faltas_no_consumen_numero():
+    """Fonoar: evaluación + 8 sesiones de tratamiento (9 encuentros)."""
     tr = numerar([
         _t(1, "2026-11-11", "evaluacion"), _t(2, "2026-11-18"), _t(3, "2026-11-25", estado="no_asistio"),
         _t(4, "2026-12-02"), _t(5, "2026-12-09", estado="programado"),  # hoy 9:30, ya pasó
         _t(6, "2026-12-16", estado="programado"), _t(7, "2026-12-23", estado="cancelado"),
     ], ahora=AHORA)
     num = {s["turno_id"]: (s["numero"], s["condicion"]) for s in tr["sesiones"]}
-    assert num == {"t1": (1, "asistió"), "t2": (2, "asistió"), "t3": (None, "faltó"), "t4": (3, "asistió"),
-                   "t5": (4, "sin confirmar"), "t6": (5, "próxima"), "t7": (None, "canceló")}
+    assert num == {"t1": (0, "asistió"), "t2": (1, "asistió"), "t3": (None, "faltó"), "t4": (2, "asistió"),
+                   "t5": (3, "sin confirmar"), "t6": (4, "próxima"), "t7": (None, "canceló")}
     a = tr["actual"]
     assert (a["asistidas"], a["faltas"], a["canceladas"], a["sin_confirmar"], a["proximas"]) == (3, 1, 1, 1, 1)
-    assert (a["ultima_numero"], a["restantes"], a["conocido"]) == (4, 3, True)
-    assert etiqueta(tr["sesiones"][4]) == "sesión 4 de 8"
+    assert (a["ultima_numero"], a["restantes"], a["conocido"]) == (3, 4, True)
+    assert a["empezo_con_evaluacion"] and a["evaluacion_turno_id"] == "t1"
+    assert etiqueta(tr["sesiones"][0]) == "evaluación"
+    assert etiqueta(tr["sesiones"][4]) == "sesión 3 de 8"
 
 
 def test_paciente_que_venia_de_antes_numera_relativo_hasta_saber_previas():
@@ -45,8 +48,10 @@ def test_paciente_que_venia_de_antes_numera_relativo_hasta_saber_previas():
 def test_nueva_evaluacion_abre_otro_tratamiento():
     tr = numerar([_t(1, "2026-10-01", "evaluacion")] + [_t(i, f"2026-10-{i + 1:02d}") for i in range(2, 9)]
                  + [_t(20, "2026-12-02", "evaluacion"), _t(21, "2026-12-09", estado="programado")], ahora=AHORA)
-    assert tr["sesiones"][7]["numero"] == 8 and tr["sesiones"][8]["numero"] == 1
-    assert tr["actual"]["asistidas"] == 1 and tr["actual"]["ultima_numero"] == 2
+    assert tr["sesiones"][7]["numero"] == 7 and tr["sesiones"][8]["numero"] == 0
+    assert tr["sesiones"][8]["es_evaluacion"] and tr["sesiones"][9]["numero"] == 1
+    assert tr["actual"]["asistidas"] == 1 and tr["actual"]["ultima_numero"] == 1
+    assert tr["actual"]["evaluacion_turno_id"] == "t20"
 
 
 def test_clases_de_canto_no_son_sesiones():
