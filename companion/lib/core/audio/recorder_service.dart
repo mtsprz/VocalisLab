@@ -40,6 +40,10 @@ class RecorderService {
   /// vivo: al detener, la altura tonal ya está casi calculada).
   void Function(Uint8List pcm16)? onPcm;
 
+  /// Un bloque de 30 s quedó cerrado y completo en disco (para la copia en
+  /// la nube mientras se graba). No se llama con el último bloque al detener.
+  void Function(String path, int indice)? onBloqueCerrado;
+
   Future<bool> tienePermiso() => _rec.hasPermission();
 
   Future<void> iniciar(String blocksDir) async {
@@ -77,7 +81,16 @@ class RecorderService {
   }
 
   Future<void> _abrirBloque() async {
+    final anterior = _writer;
+    final indiceAnterior = _blockIndex - 1;
     await _writer?.close();
+    if (anterior != null) {
+      try {
+        onBloqueCerrado?.call(anterior.path, indiceAnterior);
+      } catch (_) {
+        // La copia en la nube nunca puede frenar la grabación.
+      }
+    }
     final name = 'b${_blockIndex.toString().padLeft(3, '0')}.wav';
     _writer = WavBlockWriter(p.join(_blocksDir, name));
     await _writer!.open();

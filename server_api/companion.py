@@ -593,6 +593,14 @@ async def confirmar_upload(request: Request):
             crows = c.data or []
             if not crows or not _storage_exists(sb, crows[0].get("storage_path", "")):
                 raise HTTPException(status_code=422, detail="Clip incompleto en Storage")
+    if kind == "session_audio":
+        # El audio completo ya está en Storage: la copia hecha mientras se
+        # grababa ya no hace falta.
+        try:
+            import companion_respaldo
+            companion_respaldo.borrar_respaldo(sb, dev.get("id", ""), dsid)
+        except Exception as e:
+            print(f"[companion] respaldo de {dsid} sin borrar: {e}")
     if ses.get("status") == "processed" and not reprocesar:
         raise HTTPException(status_code=409, detail="Sesión ya procesada (usá reprocesar:true)")
     sb.table("companion_sessions").update({"status": "uploaded", "error_detail": ""})\
