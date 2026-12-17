@@ -75,6 +75,15 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
           {a.restantes !== null && a.restantes !== undefined ? ` · quedan ${a.restantes}` : ''}
         </p>
       </div>
+      {(a.evaluacion_fecha || a.inicio_tratamiento_fecha) && (
+        <p className="text-xs text-slate-600 dark:text-slate-300 -mt-2 mb-3">
+          {a.evaluacion_fecha ? `Evaluación: ${new Date(a.evaluacion_fecha).toLocaleDateString('es-AR')}` : 'Evaluación: no registrada'}
+          {' · '}
+          {a.inicio_tratamiento_fecha
+            ? `Inicio del tratamiento: ${new Date(a.inicio_tratamiento_fecha).toLocaleDateString('es-AR')}`
+            : 'Inicio del tratamiento: todavía sin sesión 1'}
+        </p>
+      )}
       {sesiones.length === 0 ? <p className="text-xs text-slate-500">Sin turnos clínicos registrados.</p> : (
         <>
           <div className="flex flex-wrap gap-1.5">

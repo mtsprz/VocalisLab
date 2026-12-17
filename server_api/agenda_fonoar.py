@@ -104,11 +104,29 @@ def interpretar_paciente(campo: str) -> dict:
         tipo = tipo or CODIGOS_TIPO[palabras.pop().upper().strip(".")]
     while palabras and palabras[0].upper().strip(".") in CODIGOS_TIPO:
         tipo = tipo or CODIGOS_TIPO[palabras.pop(0).upper().strip(".")]
-    tipo = tipo or ("control" if motivo else "control")
+    tipo_claro = bool(tipo)
+    tipo = tipo or "control"
     if not motivo:
         motivo = TIPO_TEXTO.get(tipo, "Consulta de voz")
     return {"nombre": _titulo(" ".join(palabras)), "tipo": tipo, "motivo": motivo,
+            "tipo_claro": tipo_claro or bool(motivo and motivo != TIPO_TEXTO.get(tipo)),
             "codigo_original": (campo or "").strip()}
+
+
+MARCA_SIN_CODIGO = "Sin código EVAL/TTO"
+_ORIGINAL = re.compile(r"Original:\s*([^\n·]*)")
+
+
+def tipo_sin_codigo(notas: str) -> bool:
+    """El turno vino de la agenda de Fonoar sin EVAL ni TTO (ni otro código): no se sabe si es
+    evaluación o tratamiento y hay que preguntarle a Matías."""
+    n = notas or ""
+    if "Importado de la agenda de Fonoar" not in n:
+        return False
+    if MARCA_SIN_CODIGO in n:
+        return True
+    m = _ORIGINAL.search(n)
+    return bool(m and m.group(1).strip()) and not interpretar_paciente(m.group(1))["tipo_claro"]
 
 
 class _Tabla(HTMLParser):
@@ -345,6 +363,8 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
             resultado["turnos_nuevos"] += 1
             if not simular:
                 notas = "Importado de la agenda de Fonoar"
+                if not t.get("tipo_claro", True):
+                    notas += f" · {MARCA_SIN_CODIGO}"
                 if t.get("seccion"):
                     notas += f" · Sección: {t['seccion']}"
                 if t.get("obra_social"):

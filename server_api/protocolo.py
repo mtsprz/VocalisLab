@@ -182,12 +182,48 @@ def evaluar(protocolo: str, numero, datos: dict, marcas: dict = None, plan: int 
         indic = por_id["indicaciones"]
         if numero == 0 and not indic["hecho"]:
             con_aviso.add("indicaciones")
-            avisos.append("📝 Es la evaluación: anotale en el papel turno por 8 sesiones, el cuadernillo de "
-                          "Fonoar y el análisis acústico de la voz.")
+            avisos.append(AVISO_EVALUACION)
     return {"protocolo": protocolo, "nombre": prot["nombre"], "terapeutica": prot["terapeutica"],
             "marco": prot["marco"],
             "sesion": numero, "plan": plan, "pasos": pasos, "faltan": [c for _, c in faltan],
             "faltan_sin_aviso": [c for i, c in faltan if i not in con_aviso], "avisos": avisos}
+
+
+# Lo que Matías escribe a mano en el papelito de la evaluación de Fonoar (con su firma y sello).
+SOLICITAR_EVALUACION = (
+    "Solicitar: 8 sesiones de fonoaudiología",
+    "Solicitar: cuadernillo terapéutico vocal Fonoar",
+    "Solicitar: análisis acústico de la voz / laboratorio de la voz",
+)
+AVISO_EVALUACION = "📝 Es la evaluación. En el papel:\n" + "\n".join(f"• {x}" for x in SOLICITAR_EVALUACION)
+
+
+def lineas_evaluacion(turno: dict, est=None, sin_codigo: bool = False) -> tuple:
+    """Primeras líneas del aviso antes de un turno de Fonoar: (líneas, botones).
+
+    - Evaluación: «Mati, el que sigue es evaluación» y las tres líneas del papel.
+    - La agenda de Fonoar no dijo EVAL ni TTO (sin_codigo) y el turno sigue como «control»:
+      avisa igual y pide que confirme cuál es, con un botón para cada opción. Si además es su
+      primer turno, le recuerda lo que se pide si es evaluación.
+    Reglas fijas: no pasa por ningún modelo.
+    """
+    t = turno or {}
+    fonoar = (est or {}).get("protocolo") == FONOAR or "fonoar" in (t.get("centro") or "").lower()
+    if not fonoar:
+        return [], []
+    if (est or {}).get("sesion") == 0 or t.get("sesion") == "evaluación":
+        return ["📋 Mati, el que sigue es evaluación."] + [f"• {x}" for x in SOLICITAR_EVALUACION], []
+    if not sin_codigo or t.get("tipo") not in ("control", None, ""):
+        return [], []
+    tid = t.get("turno_id") or ""
+    botones = [[{"text": "📋 Es evaluación", "callback_data": f"tt:e:{tid}"},
+                {"text": "Es tratamiento", "callback_data": f"tt:t:{tid}"}]] if tid else []
+    if t.get("sesion") == "1ª registrada":
+        return (["❓ Mati, el que sigue es su primer turno y la agenda de Fonoar no dice si es evaluación "
+                 "o tratamiento. Confirmame cuál es.", "Si es evaluación:"]
+                + [f"• {x}" for x in SOLICITAR_EVALUACION], botones)
+    return (["❓ Mati, la agenda de Fonoar no dice si el que sigue es evaluación o tratamiento: por ahora "
+             "lo cuento como tratamiento. Confirmame cuál es."], botones)
 
 
 def lineas(estado: dict) -> list:

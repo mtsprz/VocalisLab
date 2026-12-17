@@ -1349,6 +1349,18 @@ def protocolo_botones(est) -> list:
     return botones(est, (est or {}).get("paciente_id") or "")
 
 
+def evaluacion_previa(turno: dict, est) -> tuple:
+    """(líneas, botones) de evaluación para el aviso antes de un turno de Fonoar. Reglas fijas."""
+    try:
+        from agenda_fonoar import tipo_sin_codigo
+        from protocolo import lineas_evaluacion
+        crudo = {**turno, "tipo": {v: k for k, v in TIPO_TURNO.items()}.get(turno.get("tipo"), turno.get("tipo"))}
+        return lineas_evaluacion(crudo, est, tipo_sin_codigo(turno.get("notas") or ""))
+    except Exception:
+        traceback.print_exc()
+        return [], []
+
+
 def texto_previa(turno: dict, minutos: int) -> str:
     if not turno.get("atencion", "paciente").startswith("paciente"):
         # Alumno de canto: no es un paciente clínico, sin datos clínicos.
@@ -1360,7 +1372,9 @@ def texto_previa(turno: dict, minutos: int) -> str:
             pass
         return "\n".join(lineas)
     f = h_resumen_paciente(turno["paciente_id"]) if turno.get("paciente_id") else {}
-    lineas = [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
+    est = _protocolo_turno(turno)
+    eval_lineas, _ = evaluacion_previa(turno, est)
+    lineas = eval_lineas + [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
               + (f", {turno['sesion']}" if turno.get("sesion") else "")
               + (f" ({turno['centro']})" if turno.get("centro") else "")]
     an = f.get("anamnesis") or {}
@@ -1386,10 +1400,11 @@ def texto_previa(turno: dict, minutos: int) -> str:
                       f"{tr.get('canceladas', 0)} canceladas"
                       + (f", quedan {tr['restantes']} de {tr['plan']}" if tr.get("restantes") is not None
                          else " (falta saber cuántas sesiones tuvo antes de la app)"))
-    est = _protocolo_turno(turno)
     if est:
+        from protocolo import AVISO_EVALUACION
         lineas.append(f"• Marco: {est['marco']}")
-        lineas += protocolo_lineas(est)
+        # Si arriba ya dice que es evaluación con lo que se pide, no se repite.
+        lineas += [x for x in protocolo_lineas(est) if not (eval_lineas and x == AVISO_EVALUACION)]
     evo = _ultima_evolucion(turno["paciente_id"], turno.get("fecha_hora") or _ahora().isoformat()) \
         if turno.get("paciente_id") else ""
     if evo:
@@ -2190,6 +2205,17 @@ def registrar_asistencia(turno_id: str, codigo: str) -> str:
     return f"{txt.split(' ', 1)[0]} {nombre}, {_fecha_txt(t['fecha_hora'])}: {txt.split(' ', 1)[1].lower()}{extra}."
 
 
+def registrar_tipo_turno(turno_id: str, codigo: str) -> str:
+    """Matías confirma si un turno de Fonoar sin código es evaluación (e) o tratamiento (t)."""
+    from protocolo import SOLICITAR_EVALUACION
+    if codigo == "e":
+        _actualizar_turno(turno_id, tipo="evaluacion", motivo="Evaluación")
+        return ("✅ Anotado: es evaluación. Desde este turno empieza a contar el tratamiento.\n"
+                + "\n".join(f"• {x}" for x in SOLICITAR_EVALUACION))
+    _actualizar_turno(turno_id, tipo="terapia", motivo="Tratamiento")
+    return "✅ Anotado: es tratamiento."
+
+
 def registrar_protocolo(paciente_id: str, codigo: str) -> str:
     """Botón «Ya tengo el análisis» / «Ya anoté las indicaciones» / «Ya lo derivé al ORL»."""
     from protocolo import CODIGOS, marcar, texto_de_paso
@@ -2324,6 +2350,20 @@ def _procesar_callback(cb: dict) -> None:
         except Exception as e:
             traceback.print_exc()
             enviar(f"No pude anotarlo ({str(e)[:120]}). Probá de nuevo o marcalo en la ficha.", chat_id)
+        return
+    m = re.fullmatch(r"tt:([et]):([0-9a-f-]{8,})", datos)
+    if m:  # tipo de un turno de Fonoar que vino sin EVAL ni TTO: lo confirma Matías
+        filas = (((cb.get("message") or {}).get("reply_markup") or {}).get("inline_keyboard") or [])
+        quedan = [f for f in filas if not any(m.group(2) in (b.get("callback_data") or "")
+                                              and (b.get("callback_data") or "").startswith("tt:") for b in f)]
+        if msg_id:
+            _tg("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id,
+                                           "reply_markup": {"inline_keyboard": quedan}})
+        try:
+            enviar(registrar_tipo_turno(m.group(2), m.group(1)), chat_id)
+        except Exception as e:
+            traceback.print_exc()
+            enviar(f"No pude anotarlo ({str(e)[:120]}). Cambialo en la agenda de la app.", chat_id)
         return
     tipo, pid = datos.split(":", 1)
     if msg_id:  # saca los botones para que no se toque dos veces
@@ -2472,7 +2512,8 @@ async def previa(tareas: BackgroundTasks):
         for t, minutos in pendientes:
             try:
                 texto = texto_previa(t, minutos)
-                botones = protocolo_botones(_protocolo_turno(t))
+                est_t = _protocolo_turno(t)
+                botones = evaluacion_previa(t, est_t)[1] + protocolo_botones(est_t)
                 if botones:
                     _responder(chat_vinculado(), {"texto": texto, "botones": botones})
                 else:

@@ -24,7 +24,8 @@ def test_centro_define_el_protocolo():
 def test_fonoar_evaluacion_pide_indicaciones():
     est = P.evaluar(P.FONOAR, 0, {"anamnesis": False, "analisis_inicial": False, "analisis": False})
     assert est["faltan"] == ["anamnesis", "indicaciones de la evaluación", "análisis acústico inicial"]
-    assert any("anotale en el papel turno por 8 sesiones" in a for a in est["avisos"])
+    assert P.AVISO_EVALUACION in est["avisos"]
+    assert "Solicitar: 8 sesiones de fonoaudiología" in P.AVISO_EVALUACION
     ls = P.lineas(est)
     # «indicaciones» ya va en el aviso: no se repite en la lista de lo que falta.
     assert ls[-1] == "• Protocolo Fonoar: falta anamnesis, análisis acústico inicial"
@@ -329,3 +330,149 @@ def test_marcar_pedido_es_valido(monkeypatch):
     est = P.estado_paciente("p1")
     assert "análisis acústico inicial (pedido, esperando)" in est["faltan"]
     assert "analisis_inicial_pedido" in config["protocolos"]["p1"]["t0"]
+
+
+# ─── Evaluación: aviso antes del turno y tipo sin código ────────────────
+
+import agenda_fonoar as AF  # noqa: E402
+
+
+def test_codigo_de_la_agenda_dice_si_es_evaluacion():
+    ev = AF.interpretar_paciente("PEREZ ANA EVAL")
+    assert (ev["tipo"], ev["tipo_claro"]) == ("evaluacion", True)
+    tto = AF.interpretar_paciente("PEREZ ANA TTO")
+    assert (tto["tipo"], tto["tipo_claro"]) == ("terapia", True)
+    nada = AF.interpretar_paciente("PEREZ ANA")
+    assert (nada["tipo"], nada["tipo_claro"]) == ("control", False)
+    assert AF.interpretar_paciente("CLASE DE CANTO PEREZ ANA")["tipo_claro"] is True
+
+
+def test_tipo_sin_codigo_en_las_notas():
+    assert AF.tipo_sin_codigo("Importado de la agenda de Fonoar · Sin código EVAL/TTO · Original: PEREZ ANA")
+    # Turnos importados antes de la marca: se mira el campo original.
+    assert AF.tipo_sin_codigo("Importado de la agenda de Fonoar · O. social: IOMA · Original: PEREZ ANA")
+    assert not AF.tipo_sin_codigo("Importado de la agenda de Fonoar · Original: PEREZ ANA EVAL")
+    assert not AF.tipo_sin_codigo("Importado de la agenda de Fonoar · Original: PEREZ ANA TTO\n\n[10/12 · Evolución] x")
+    assert not AF.tipo_sin_codigo("Turno cargado a mano")
+    assert not AF.tipo_sin_codigo("")
+
+
+TURNO_EVAL = {"turno_id": "t0", "paciente_id": "p1", "paciente": "Paciente Inventado", "cuando": "mié 09/12 10:00",
+              "tipo": "evaluación", "sesion": "evaluación", "centro": "Fonoar La Plata",
+              "atencion": "paciente clínico (voz)", "notas": "Importado de la agenda de Fonoar · Original: X EVAL"}
+EST0 = dict(P.evaluar(P.FONOAR, 0, {"anamnesis": False, "analisis_inicial": False}, {}, hoy=AHORA.date()),
+            paciente_id="p1")
+
+
+def test_evaluacion_va_primero_con_lo_que_se_pide():
+    ls, bot = P.lineas_evaluacion(TURNO_EVAL, EST0)
+    assert ls == ["📋 Mati, el que sigue es evaluación.",
+                  "• Solicitar: 8 sesiones de fonoaudiología",
+                  "• Solicitar: cuadernillo terapéutico vocal Fonoar",
+                  "• Solicitar: análisis acústico de la voz / laboratorio de la voz"]
+    assert bot == []
+    # Sin el estado del protocolo (si falló la lectura) igual avisa por la etiqueta del turno.
+    assert P.lineas_evaluacion(TURNO_EVAL, None)[0][0] == "📋 Mati, el que sigue es evaluación."
+
+
+def test_fuera_de_fonoar_no_hay_papelito_de_fonoar():
+    t = dict(TURNO_EVAL, centro="DUE Brandsen")
+    assert P.lineas_evaluacion(t, None) == ([], [])
+    assert P.lineas_evaluacion(dict(t, sesion="1ª registrada", tipo="control"), None, True) == ([], [])
+
+
+def test_tratamiento_con_codigo_no_pregunta_nada():
+    t = dict(TURNO_EVAL, sesion="sesión 3 de 8", tipo="terapia")
+    assert P.lineas_evaluacion(t, EST7) == ([], [])
+
+
+def test_primer_turno_sin_codigo_avisa_igual_y_pide_confirmar():
+    t = dict(TURNO_EVAL, turno_id="abcdef12", sesion="1ª registrada", tipo="control")
+    ls, bot = P.lineas_evaluacion(t, None, sin_codigo=True)
+    assert ls[0].startswith("❓ Mati, el que sigue es su primer turno y la agenda de Fonoar no dice")
+    assert "• Solicitar: cuadernillo terapéutico vocal Fonoar" in ls
+    assert bot == [[{"text": "📋 Es evaluación", "callback_data": "tt:e:abcdef12"},
+                    {"text": "Es tratamiento", "callback_data": "tt:t:abcdef12"}]]
+
+
+def test_turno_sin_codigo_de_paciente_en_curso_pregunta_igual():
+    t = dict(TURNO_EVAL, turno_id="abcdef12", sesion="4ª registrada", tipo="control")
+    ls, bot = P.lineas_evaluacion(t, None, sin_codigo=True)
+    assert ls == ["❓ Mati, la agenda de Fonoar no dice si el que sigue es evaluación o tratamiento: por ahora "
+                  "lo cuento como tratamiento. Confirmame cuál es."]
+    assert len(bot[0]) == 2
+    # Ya confirmado (tipo cambiado), no vuelve a preguntar.
+    assert P.lineas_evaluacion(dict(t, tipo="terapia"), None, sin_codigo=True) == ([], [])
+
+
+def test_aviso_previo_de_evaluacion_arranca_con_mati(monkeypatch):
+    monkeypatch.setattr(A, "h_resumen_paciente", lambda pid: {})
+    monkeypatch.setattr(A, "_ultima_evolucion", lambda pid, antes: "")
+    monkeypatch.setattr(A, "h_practica_paciente", lambda pid: {})
+    monkeypatch.setattr(A, "_protocolo_turno", lambda t: EST0)
+    txt = A.texto_previa(TURNO_EVAL, 30)
+    lineas = txt.split("\n")
+    assert lineas[0] == "📋 Mati, el que sigue es evaluación."
+    assert lineas[3] == "• Solicitar: análisis acústico de la voz / laboratorio de la voz"
+    assert lineas[4].startswith("⏰ En 30 min:")
+    assert txt.count("Solicitar: 8 sesiones") == 1  # no se repite abajo
+
+
+def test_aviso_previo_sin_codigo_manda_botones(monkeypatch):
+    config = {"chat_id": "555"}
+    monkeypatch.setattr(A, "config_leer", lambda k, d=None: config.get(k, d))
+    monkeypatch.setattr(A, "config_guardar", lambda k, v: config.__setitem__(k, v) or True)
+    monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 12, 9, 9, 30, tzinfo=ZONA))
+    t = dict(TURNO_EVAL, turno_id="abcdef12", sesion="1ª registrada", tipo="control",
+             notas="Importado de la agenda de Fonoar · Sin código EVAL/TTO · Original: X")
+    monkeypatch.setattr(A, "h_agenda", lambda d="", h="": {"turnos": [t]})
+    monkeypatch.setattr(A, "texto_previa", lambda t, m: "⏰ resumen")
+    monkeypatch.setattr(A, "_protocolo_turno", lambda t: None)
+    monkeypatch.setattr(A, "preguntar_asistencia", lambda *a, **k: 0)
+    tg = []
+    monkeypatch.setattr(A, "_tg", lambda m, d, timeout=20: tg.append((m, d)) or {"ok": True})
+    from fastapi.testclient import TestClient
+    from fastapi import FastAPI
+    app = FastAPI()
+    app.include_router(A.router)
+    assert TestClient(app).post("/api/asistente/previa").json()["avisos"] == 1
+    m, d = tg[-1]
+    assert d["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "tt:e:abcdef12"
+
+
+def test_boton_es_evaluacion_cambia_el_turno(monkeypatch):
+    monkeypatch.setattr(A, "chat_vinculado", lambda: "555")
+    tg, enviados, cambios = [], [], []
+    monkeypatch.setattr(A, "_tg", lambda m, d, timeout=20: tg.append((m, d)) or {"ok": True})
+    monkeypatch.setattr(A, "enviar", lambda texto, chat_id="": enviados.append(texto) or {"ok": True})
+    monkeypatch.setattr(A, "_actualizar_turno", lambda tid, **c: cambios.append((tid, c)))
+    tid = "11111111-2222-3333-4444-555555555555"
+    A._procesar_callback({"id": "cb", "data": f"tt:e:{tid}", "message": {
+        "chat": {"id": 555}, "message_id": 9,
+        "reply_markup": {"inline_keyboard": [[{"text": "a", "callback_data": f"tt:e:{tid}"},
+                                              {"text": "b", "callback_data": f"tt:t:{tid}"}],
+                                             [{"text": "x", "callback_data": "pr:a:p1"}]]}}})
+    assert cambios == [(tid, {"tipo": "evaluacion", "motivo": "Evaluación"})]
+    assert enviados[-1].startswith("✅ Anotado: es evaluación.")
+    assert "• Solicitar: 8 sesiones de fonoaudiología" in enviados[-1]
+    editado = next(d for m, d in tg if m == "editMessageReplyMarkup")
+    assert editado["reply_markup"]["inline_keyboard"] == [[{"text": "x", "callback_data": "pr:a:p1"}]]
+    A._procesar_callback({"id": "cb", "data": f"tt:t:{tid}", "message": {"chat": {"id": 555}}})
+    assert cambios[-1] == (tid, {"tipo": "terapia", "motivo": "Tratamiento"})
+    assert enviados[-1] == "✅ Anotado: es tratamiento."
+
+
+def test_registra_fecha_de_evaluacion_e_inicio_del_tratamiento():
+    ahora = datetime(2026, 12, 20, 12, 0, tzinfo=ZONA)
+    turnos = [
+        {"id": "a", "fecha_hora": "2026-11-04T10:00:00-03:00", "tipo": "evaluacion", "estado": "completado"},
+        {"id": "b", "fecha_hora": "2026-11-11T10:00:00-03:00", "tipo": "terapia", "estado": "no_asistio"},
+        {"id": "c", "fecha_hora": "2026-11-18T10:00:00-03:00", "tipo": "terapia", "estado": "completado"},
+        {"id": "d", "fecha_hora": "2026-11-25T10:00:00-03:00", "tipo": "terapia", "estado": "completado"},
+    ]
+    a = tratamiento.numerar(turnos, ahora=ahora)["actual"]
+    assert a["evaluacion_fecha"] == "2026-11-04T10:00:00-03:00"
+    # La falta del 11/11 no cuenta: el tratamiento empieza el 18/11 (sesión 1).
+    assert a["inicio_tratamiento_fecha"] == "2026-11-18T10:00:00-03:00"
+    solo_eval = tratamiento.numerar(turnos[:1], ahora=ahora)["actual"]
+    assert solo_eval["inicio_tratamiento_fecha"] is None

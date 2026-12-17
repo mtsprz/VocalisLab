@@ -94,6 +94,10 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         "empezo_con_evaluacion": any(s.get("es_evaluacion") for s in del_ciclo),
         "evaluacion_turno_id": next((s["turno_id"] for s in del_ciclo if s.get("es_evaluacion")), None),
         "evaluacion_fecha": next((s["fecha_hora"] for s in del_ciclo if s.get("es_evaluacion")), None),
+        # Inicio del tratamiento: la primera sesión de tratamiento después de la evaluación
+        # (la sesión 1; si todavía no vino, es la agendada). Faltas y cancelaciones no cuentan.
+        "inicio_tratamiento_fecha": next((s["fecha_hora"] for s in del_ciclo
+                                          if s["numero"] and not s.get("es_evaluacion")), None),
     }
     actual["restantes"] = max(0, plan - actual["maximo_agendado"]) if actual["conocido"] else None
     return {"sesiones": sesiones, "actual": actual}
