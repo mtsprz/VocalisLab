@@ -122,6 +122,11 @@ class ApiClient implements CompanionApi {
   Future<Map<String, dynamic>> getReferencias() =>
       _get('/referencias', const Duration(seconds: 75));
 
+  /// Firma la subida de un bloque (o los datos) de la copia en la nube que
+  /// se hace mientras se graba.
+  Future<Map<String, dynamic>> respaldoFirmar(Map<String, dynamic> payload) =>
+      _post('/respaldo/firmar', payload, const Duration(seconds: 30));
+
   /// Crea la sesión de un audio importado (el servidor hace el análisis).
   Future<Map<String, dynamic>> crearImportacion(Map<String, dynamic> payload) =>
       _post('/importaciones', payload, const Duration(seconds: 75));

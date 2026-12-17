@@ -25,6 +25,7 @@ import SesionesVozModule from './SesionesVozModule';
 import GrabadorEmergencia from './GrabadorEmergencia';
 import PracticaModule from './practica/PracticaModule';
 import CantoModule from './canto/CantoModule';
+import { cantidadDeBorradores, borrarTodosLosBorradores } from '../utils/borradorAnamnesis';
 
 type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica' | 'canto';
 
@@ -248,7 +249,16 @@ function AppInner() {
               {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>
             <button
-              onClick={logout}
+              onClick={() => {
+                const n = cantidadDeBorradores();
+                if (n > 0 && !window.confirm(
+                  n === 1
+                    ? 'Hay 1 anamnesis escrita en este navegador que todavía no se guardó en la historia clínica. Si cerrás sesión se borra. ¿Cerrar igual?'
+                    : `Hay ${n} anamnesis escritas en este navegador que todavía no se guardaron en la historia clínica. Si cerrás sesión se borran. ¿Cerrar igual?`
+                )) return;
+                borrarTodosLosBorradores();
+                logout();
+              }}
               className="p-2 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700/80 text-gray-700 dark:text-gray-300 transition-all"
               title="Cerrar sesión"
             >

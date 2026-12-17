@@ -16,7 +16,7 @@ class AppConfig {
   static const int maxUploadBytes = 45 * 1024 * 1024;
   static const List<int> backoffSeconds = [5, 15, 30, 60];
   static const int pollMinutesMax = 30;
-  static const bool wifiOnlyDefault = true;
+  static const bool wifiOnlyDefault = false;
 
   // Compresión sesión: AAC/m4a mono ~48 kbps.
   static const int aacBitrate = 48000;

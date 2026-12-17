@@ -6,6 +6,9 @@ import {
 import { useClinical } from './ClinicalContext';
 import InformeOrlUpload from './InformeOrlUpload';
 import PitchMeterModule from './PitchMeterModule';
+import {
+  guardarBorrador, leerBorrador, borrarBorrador, jsonEstable, haceCuanto,
+} from '../utils/borradorAnamnesis';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -156,6 +159,10 @@ export default function AnamnesisModule({ pacienteId }: Props) {
   useEffect(() => {
     resetFormulario();
     aplicadaRef.current = -1;
+    baseRef.current = null;
+    capturarBaseRef.current = false;
+    setRecuperado(null);
+    setSinSubir(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pacienteId]);
 
@@ -178,7 +185,102 @@ export default function AnamnesisModule({ pacienteId }: Props) {
     if (clinical.data.paciente?.demanda_vocal_horas) {
       setDemandaVocalHoras(clinical.data.paciente.demanda_vocal_horas);
     }
+    // En el próximo render (ya con lo del servidor) se toma como base y se
+    // busca un borrador local que no haya llegado a guardarse.
+    capturarBaseRef.current = true;
+    setHidratado(h => h + 1);
   }, [clinical.cargaToken]);
+
+  // ── Borrador local: lo escrito queda en este navegador al instante ──
+  const [hidratado, setHidratado] = useState(0);
+  const [recuperado, setRecuperado] = useState<number | null>(null);
+  const [sinSubir, setSinSubir] = useState(false);
+  const baseRef = useRef<string | null>(null); // lo último que tiene el servidor
+  const capturarBaseRef = useRef(false);
+  const hidratadoVistoRef = useRef(0);
+  const camposRef = useRef<Record<string, unknown>>({});
+  camposRef.current = {
+    motivo_consulta: motivoConsulta,
+    diagnostico_orl: diagnosticoOrl,
+    metodo_exploracion: metodoExploracion,
+    demanda_vocal_horas: demandaVocalHoras,
+    antecedentes_salud: antecedentesSalud,
+    autopercepcion_voz: autopercepcionVoz,
+    resumen_clinico: resumenClinico,
+    transcripcion,
+    sintomas,
+    factores_riesgo: factoresRiesgo,
+  };
+  const pacienteIdRef = useRef(pacienteId);
+  pacienteIdRef.current = pacienteId;
+  const saveStateRef = useRef(saveState);
+  saveStateRef.current = saveState;
+  const guardarRef = useRef<(o?: any) => void>(() => {});
+
+  const aplicarCampos = (d: Record<string, any>) => {
+    if (typeof d.motivo_consulta === 'string') setMotivoConsulta(d.motivo_consulta);
+    if (typeof d.diagnostico_orl === 'string') setDiagnosticoOrl(d.diagnostico_orl);
+    if (typeof d.metodo_exploracion === 'string') setMetodoExploracion(d.metodo_exploracion);
+    if (typeof d.demanda_vocal_horas === 'number') setDemandaVocalHoras(d.demanda_vocal_horas);
+    if (typeof d.antecedentes_salud === 'string') setAntecedentesSalud(d.antecedentes_salud);
+    if (d.autopercepcion_voz === null || typeof d.autopercepcion_voz === 'number') setAutopercepcionVoz(d.autopercepcion_voz);
+    if (typeof d.resumen_clinico === 'string') setResumenClinico(d.resumen_clinico);
+    if (typeof d.transcripcion === 'string') setTranscripcion(d.transcripcion);
+    if (d.sintomas && typeof d.sintomas === 'object') setSintomas(prev => ({ ...prev, ...d.sintomas }));
+    if (d.factores_riesgo && typeof d.factores_riesgo === 'object') setFactoresRiesgo(prev => ({ ...prev, ...d.factores_riesgo }));
+  };
+
+  useEffect(() => {
+    if (!pacienteId) return;
+    const actual = jsonEstable(camposRef.current);
+    // La base se toma en el render que ya muestra lo que vino del servidor
+    // (cuando cambia «hidratado»), no en el mismo render en que se pidió.
+    const recienHidratado = hidratado !== hidratadoVistoRef.current;
+    hidratadoVistoRef.current = hidratado;
+    if (capturarBaseRef.current && recienHidratado) {
+      capturarBaseRef.current = false;
+      baseRef.current = actual;
+      const b = leerBorrador(pacienteId);
+      if (b && jsonEstable(b.datos) !== actual) {
+        aplicarCampos(b.datos as Record<string, any>);
+        setRecuperado(b.guardadoEn);
+        setSinSubir(true);
+      } else if (b) {
+        borrarBorrador(pacienteId);
+      }
+      return;
+    }
+    if (baseRef.current === null || capturarBaseRef.current) return;
+    if (actual === baseRef.current) {
+      borrarBorrador(pacienteId);
+      setSinSubir(false);
+    } else {
+      guardarBorrador(pacienteId, camposRef.current);
+      setSinSubir(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidratado, pacienteId, motivoConsulta, diagnosticoOrl, metodoExploracion, demandaVocalHoras,
+      antecedentesSalud, autopercepcionVoz, resumenClinico, transcripcion, sintomas, factoresRiesgo]);
+
+  // Si el guardado falló por falta de internet, reintenta solo cuando vuelve.
+  useEffect(() => {
+    const alVolver = () => {
+      const pid = pacienteIdRef.current;
+      if (pid && saveStateRef.current === 'error' && leerBorrador(pid)) guardarRef.current();
+    };
+    window.addEventListener('online', alVolver);
+    return () => window.removeEventListener('online', alVolver);
+  }, []);
+
+  const descartarRecuperado = () => {
+    if (!pacienteId) return;
+    borrarBorrador(pacienteId);
+    if (baseRef.current) {
+      try { aplicarCampos(JSON.parse(baseRef.current)); } catch {}
+    }
+    setRecuperado(null);
+    setSinSubir(false);
+  };
 
   // Audio recording timer
   useEffect(() => {
@@ -434,6 +536,8 @@ export default function AnamnesisModule({ pacienteId }: Props) {
 
     // Persistir en backend con feedback (anamnesis + demanda/ocupación del paciente)
     if (pacienteId) {
+      const pid = pacienteId;
+      const enviado = jsonEstable({ ...anamnesisObj, demanda_vocal_horas: dvh });
       setSaveState('saving');
       (async () => {
         try {
@@ -480,6 +584,15 @@ export default function AnamnesisModule({ pacienteId }: Props) {
               throw new Error(err.detail || `Paciente: error ${r2.status}`);
             }
           }
+          // El servidor ya lo tiene: el borrador local se borra, salvo que se
+          // haya seguido escribiendo mientras se guardaba.
+          const b = leerBorrador(pid);
+          if (!b || jsonEstable(b.datos) === enviado) borrarBorrador(pid);
+          if (pacienteIdRef.current === pid) {
+            baseRef.current = enviado;
+            setRecuperado(null);
+            setSinSubir(jsonEstable(camposRef.current) !== enviado);
+          }
           setSaveState('saved');
           setTimeout(() => setSaveState(prev => prev === 'saved' ? 'idle' : prev), 3500);
         } catch (e: any) {
@@ -489,9 +602,33 @@ export default function AnamnesisModule({ pacienteId }: Props) {
       })();
     }
   };
+  guardarRef.current = guardarContextoClinico;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {recuperado !== null && (
+        <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-amber-900 dark:text-amber-200">
+            Recuperé lo que habías escrito en esta anamnesis ({haceCuanto(recuperado)}) y que no había llegado a guardarse. Revisalo y guardalo.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => guardarContextoClinico()}
+              disabled={saveState === 'saving'}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold disabled:opacity-60"
+            >
+              Guardar ahora
+            </button>
+            <button
+              onClick={descartarRecuperado}
+              className="px-3 py-1.5 rounded-xl border border-amber-400 text-amber-800 dark:text-amber-200 text-xs font-bold"
+            >
+              Descartar lo recuperado
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 1. BARRA SUPERIOR DE SESIÓN CLÍNICA (Discreta y Profesional) */}
       <div className="bg-white dark:bg-[#111827] border border-gray-200 dark:border-white/10 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
         <div className="flex items-center gap-3">
@@ -895,7 +1032,12 @@ export default function AnamnesisModule({ pacienteId }: Props) {
             </button>
             {saveState === 'error' && (
               <p className="text-[11px] text-red-600 dark:text-red-400 font-semibold">
-                No se pudo guardar en el servidor. Revisá tu conexión e intentá de nuevo.
+                No se pudo guardar en el servidor. Lo escrito queda guardado en este navegador y se vuelve a intentar solo cuando vuelve internet.
+              </p>
+            )}
+            {saveState !== 'error' && saveState !== 'saving' && sinSubir && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                Guardado en este navegador. Falta guardarlo en la historia clínica.
               </p>
             )}
           </div>

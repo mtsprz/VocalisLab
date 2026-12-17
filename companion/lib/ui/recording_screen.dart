@@ -10,12 +10,15 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../app.dart';
 import '../config.dart';
+import '../core/audio/compressor.dart';
 import '../core/audio/recorder_service.dart';
 import '../core/dsp/dsp_isolate.dart' show AnalisisEnVivo;
 import '../core/finalizar_sesion.dart';
 import '../data/settings_store.dart';
 import '../sync/foreground_service.dart';
+import '../sync/respaldo_nube.dart';
 import '../sync/sincronizar.dart';
+import '../sync/tus_client.dart';
 import 'finalizar_ui.dart';
 
 /// Grabación de la sesión con un solo botón. Al detener, la app separa sola
@@ -55,6 +58,7 @@ class _RecordingScreenState extends State<RecordingScreen> {
   late String _dsid;
   late String _sesDir;
   AnalisisEnVivo? _vivo;
+  RespaldoNube? _respaldo;
 
   @override
   void initState() {
@@ -70,6 +74,7 @@ class _RecordingScreenState extends State<RecordingScreen> {
 
   @override
   void dispose() {
+    _respaldo?.detener();
     _vivo?.cancelar();
     _timer?.cancel();
     _nivel.dispose();
@@ -119,6 +124,33 @@ class _RecordingScreenState extends State<RecordingScreen> {
         _vivo = null;
         _rec.onPcm = null;
       }
+      // Copia en la nube mientras se graba (solo si está vinculada): cada
+      // bloque de 30 s sube apenas se cierra. Nunca frena la grabación.
+      _respaldo = null;
+      _rec.onBloqueCerrado = null;
+      try {
+        if (await widget.deps.secure.readDeviceToken() != null) {
+          final ajustes = await AppSettings.load();
+          final r = RespaldoNube(
+            dsid: _dsid,
+            meta: {
+              'patient_id': widget.pacienteId,
+              'recorded_at': ahora,
+              'consent_recorded': widget.consent,
+            },
+            tmpDir: p.join((await getTemporaryDirectory()).path, 'vocalis_tmp', _dsid),
+            firmar: widget.deps.api.respaldoFirmar,
+            tus: TusClient(),
+            leerToken: widget.deps.secure.readDeviceToken,
+            compresor: AudioCompressor.platform,
+            puedeSubir: () => hayRedParaRespaldo(wifiOnly: ajustes.wifiOnly),
+          );
+          _respaldo = r;
+          _rec.onBloqueCerrado = r.bloqueListo;
+        }
+      } catch (_) {
+        _respaldo = null;
+      }
       await _rec.iniciar(p.join(_sesDir, 'bloques'));
       _rec.onNivel = (nivel, satura) {
         _nivel.value = nivel;
@@ -153,6 +185,8 @@ class _RecordingScreenState extends State<RecordingScreen> {
   String _d2(int n) => n.toString().padLeft(2, '0');
 
   Future<void> _detener() async {
+    _respaldo?.detener();
+    _rec.onBloqueCerrado = null;
     await _rec.detener();
     try {
       await WakelockPlus.disable();
@@ -255,6 +289,16 @@ class _RecordingScreenState extends State<RecordingScreen> {
           child: Text(_hhmmss(_transcurrido),
               style: const TextStyle(fontSize: 56, fontWeight: FontWeight.bold),),
         ),
+        if (_grabando && (_respaldo?.subidos ?? 0) > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Center(
+              child: Text(
+                'Copia en la nube: ${_hhmmss(Duration(seconds: _respaldo!.subidos * 30))} grabados',
+                style: const TextStyle(fontSize: 15, color: Colors.green),
+              ),
+            ),
+          ),
         const SizedBox(height: 24),
         if (_procesando)
           Column(children: [

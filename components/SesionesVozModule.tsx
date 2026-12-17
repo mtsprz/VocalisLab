@@ -112,6 +112,8 @@ export default function SesionesVozModule({ pacienteId }: Props) {
   const [devices, setDevices] = useState<any[]>([]);
   const [pairCode, setPairCode] = useState('');
   const [alm, setAlm] = useState<any>(null);
+  const [respaldos, setRespaldos] = useState<any[]>([]);
+  const [bajando, setBajando] = useState('');
   const [refEdit, setRefEdit] = useState({ sexo_referencia: '', f0_ref_min_hz: '', f0_ref_max_hz: '' });
 
   const paciente = clinical.data.paciente || {};
@@ -148,6 +150,12 @@ export default function SesionesVozModule({ pacienteId }: Props) {
     try {
       const ra = await fetch(`${BACKEND_URL}/api/companion/almacenamiento?user_id=${uid}`);
       setAlm(await ra.json());
+    } catch {}
+    try {
+      // Grabaciones con copia en la nube cuyo audio completo nunca llegó.
+      const rs = await fetch(`${BACKEND_URL}/api/companion/respaldos?user_id=${uid}`);
+      const ds = await rs.json();
+      if (ds.ok) setRespaldos((ds.respaldos || []).filter((x: any) => x.patient_id === pacienteId));
     } catch {}
     try {
       const rd = await fetch(`${BACKEND_URL}/api/companion/devices?user_id=${uid}`);
@@ -340,6 +348,43 @@ export default function SesionesVozModule({ pacienteId }: Props) {
         </div>
       </div>
       {msg && <p className="text-xs p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 font-semibold">{msg}</p>}
+
+      {respaldos.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-2">
+          <h3 className="font-bold text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2">
+            <AlertCircle size={15} /> Grabaciones que no terminaron de subir
+          </h3>
+          <p className="text-xs text-amber-900 dark:text-amber-200">
+            Companion guardó una copia en la nube mientras grababa, pero el audio completo no llegó.
+            Si el equipo sigue andando, abrí Companion con internet y sube sola. Si se perdió o se rompió, podés bajar lo que quedó en la nube.
+          </p>
+          {respaldos.map((r: any) => (
+            <div key={r.device_session_id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white/70 dark:bg-white/5 rounded-xl px-3 py-2">
+              <span>
+                {r.grabada ? fechaHora(r.grabada) : r.device_session_id} · {r.minutos_aprox} min en la nube{r.dispositivo ? ` · ${r.dispositivo}` : ''}
+              </span>
+              <button
+                disabled={bajando === r.device_session_id}
+                onClick={async () => {
+                  setBajando(r.device_session_id);
+                  try {
+                    const res = await fetch(`${BACKEND_URL}/api/companion/respaldos/${encodeURIComponent(r.device_session_id)}/audio?user_id=${uid}`, { method: 'POST' });
+                    const d = await res.json();
+                    if (d.ok && d.url) window.open(d.url, '_blank', 'noopener');
+                    else setMsg(`No se pudo bajar el audio: ${d.detail || ''}`);
+                  } catch {
+                    setMsg('No se pudo bajar el audio: revisá la conexión.');
+                  }
+                  setBajando('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {bajando === r.device_session_id ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Bajar audio
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Referencia aplicable */}
       <div className="bg-white/80 dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/10 p-4">

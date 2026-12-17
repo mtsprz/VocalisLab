@@ -114,8 +114,21 @@ no se envía a Supabase.
 
 ## Sincronización automática
 Al terminar una grabación (y al abrir la app) las sesiones pendientes suben
-solas apenas hay conexión (respeta "solo Wi-Fi"). La pestaña Sincronizar queda
-para ver el estado, reintentar y recuperar sesiones interrumpidas.
+solas apenas hay conexión (respeta "solo Wi-Fi", que viene apagado). Además
+reintenta sola cada 3 minutos y cuando vuelve internet, en Android y Windows.
+Nada se borra del equipo hasta que el servidor confirma que lo tiene. Una barra
+arriba dice si hay sesiones solo en el equipo, y en Windows avisa antes de
+cerrar la app con algo sin subir. La pestaña Sincronizar queda para ver el
+estado, reintentar y recuperar sesiones interrumpidas.
+
+## Copia en la nube mientras se graba
+Si el equipo está vinculado, cada bloque de 30 s se comprime (m4a 32 kbps,
+≈120 KB) y sube apenas se cierra a `vault/respaldo/<dispositivo>/<sesión>/`
+(`lib/sync/respaldo_nube.dart`, servidor `server_api/companion_respaldo.py`).
+Nunca frena la grabación: sin red o con error, el bloque queda pendiente y sube
+con el siguiente. Cuando llega el audio completo de la sesión, el servidor
+borra el respaldo. Si el equipo se pierde, la ficha del paciente en Vocalis Lab
+(Voz y sesiones) muestra la grabación incompleta con «Bajar audio».
 
 ## Importar un audio ya grabado
 Paciente → consentimiento → **Importar audio ya grabado** (m4a, mp3, wav, ogg,
@@ -194,10 +207,15 @@ al instante en Android y Windows.
   `android/app/build.gradle.kts`; `flutter build apk --release --split-per-abi`.
 - `POST_NOTIFICATIONS` se pide en tiempo de ejecución al empezar la primera grabación.
 
-## Windows (instalador MSIX)
-1. `dart run msix:create` (config en `pubspec.yaml:msix_config`).
-2. `ffmpeg.exe` junto al instalable o en PATH.
-3. Firmar con certificado propio (`vocalis.pfx`).
+## Windows
+- Lo más simple: GitHub → Actions → «Companion (pruebas y apps)» → artefacto
+  **VocalisCompanion-Windows** (zip). Trae `ffmpeg.exe` y las DLL de Visual C++
+  al lado del `.exe`: se descomprime en una carpeta y se abre
+  `vocalis_companion.exe`. Para actualizar, se reemplaza la carpeta (los datos
+  viven en Documentos del usuario, no en la carpeta de la app).
+- Instalador MSIX (opcional): `dart run msix:create` (config en
+  `pubspec.yaml:msix_config`), con `ffmpeg.exe` junto al instalable, firmado
+  con certificado propio (`vocalis.pfx`).
 
 ## Flujo de pantallas
 Elegir paciente (caché) → Consentimiento (obligatorio) → Grabar (tareas +

@@ -1,7 +1,11 @@
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'core/finalizar_sesion.dart' show sesionEnCurso;
 import 'data/audio_vault.dart';
 import 'data/secure_store.dart';
 import 'data/session_store.dart';
@@ -17,6 +21,7 @@ import 'ui/recording_screen.dart';
 import 'ui/summary_screen.dart';
 import 'ui/sync_screen.dart';
 import 'ui/settings_screen.dart';
+import 'ui/estado_nube.dart';
 
 /// Dependencias compartidas (v1: holder simple, sin DI framework).
 class Deps {
@@ -166,11 +171,66 @@ class _HomeTabsState extends State<HomeTabs> {
   String? _pacienteId;
   bool _consent = false;
 
+  VoidCallback? _apagarReintentos;
+  AppLifecycleListener? _salida;
+
   @override
   void initState() {
     super.initState();
     // Al abrir: subir lo que haya quedado pendiente (sin tocar nada).
     sincronizarEnFondo(widget.deps);
+    // Mientras la app está abierta: reintenta sola cada 3 min y apenas
+    // vuelve internet (en Windows no hay tarea de fondo).
+    _apagarReintentos = iniciarReintentosAutomaticos(widget.deps);
+    // En la PC: avisar antes de cerrar la ventana si algo no llegó a la nube.
+    if (Platform.isWindows) {
+      _salida = AppLifecycleListener(onExitRequested: _alPedirSalir);
+    }
+  }
+
+  @override
+  void dispose() {
+    _apagarReintentos?.call();
+    _salida?.dispose();
+    super.dispose();
+  }
+
+  Future<AppExitResponse> _alPedirSalir() async {
+    final grabando = sesionEnCurso != null;
+    final c = contarPendientes(await widget.deps.store.pendientes());
+    final sinSubir = c.soloEquipo + c.accion;
+    if (!grabando && sinSubir == 0) return AppExitResponse.exit;
+    if (!mounted) return AppExitResponse.exit;
+    final texto = grabando
+        ? 'Estás grabando. Lo grabado hasta ahora queda guardado en esta compu, '
+            'pero conviene detener la grabación antes de cerrar.'
+        : '${sinSubir == 1 ? 'Hay 1 sesión guardada en esta compu que todavía no subió a Vocalis Lab.' : 'Hay $sinSubir sesiones guardadas en esta compu que todavía no subieron a Vocalis Lab.'} '
+            'No se pierde: se sube la próxima vez que abras la app con internet.';
+    final cerrar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(grabando ? '¿Cerrar mientras grabás?' : '¿Cerrar con sesiones sin subir?'),
+        content: Text(texto, style: const TextStyle(fontSize: 16)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(grabando ? 'Volver a la grabación' : 'Esperar a que suba'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cerrar igual'),
+          ),
+        ],
+      ),
+    );
+    if (cerrar != true && !grabando) {
+      sincronizarEnFondo(widget.deps);
+      setState(() {
+        _visitasSync++;
+        _i = 1;
+      });
+    }
+    return cerrar == true ? AppExitResponse.exit : AppExitResponse.cancel;
   }
 
   @override
@@ -190,7 +250,18 @@ class _HomeTabsState extends State<HomeTabs> {
     ];
     return Scaffold(
       // IndexedStack: cambiar de pestaña NO desmonta la grabación en curso.
-      body: SafeArea(child: IndexedStack(index: _i, children: pantallas)),
+      body: SafeArea(
+        child: Column(children: [
+          EstadoNubeBanner(
+            deps: widget.deps,
+            onVerSincronizar: () => setState(() {
+              _visitasSync++;
+              _i = 1;
+            }),
+          ),
+          Expanded(child: IndexedStack(index: _i, children: pantallas)),
+        ],),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _i,
         onDestinationSelected: (v) => setState(() {
