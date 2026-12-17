@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { UserPlus, Search, Edit2, Trash2, Phone, Mail, Save, X, UserCheck, MessageCircle, FolderOpen } from 'lucide-react';
 import { useClinical } from './ClinicalContext';
-import { CENTROS, nombreCentro } from './centros';
+import { CENTROS, LUGARES, Lugar, lugarPaciente, estiloLugar } from './centros';
+import LugarBadge, { IconoLugar } from './LugarBadge';
 import ArchivosPaciente from './ArchivosPaciente';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
@@ -22,6 +23,12 @@ interface Paciente {
   obra_social?: string | null;
   tipo_atencion?: string | null;
   datos_canto?: { horario?: string; edad?: string; pagos?: Record<string, string> } | null;
+}
+
+function iniciales(nombre: string): string {
+  const partes = (nombre || '').trim().split(/\s+/).filter(Boolean);
+  if (!partes.length) return '·';
+  return ((partes[0][0] || '') + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
 }
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto',
@@ -65,6 +72,8 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
   const [archivosDe, setArchivosDe] = useState<Paciente | null>(null);
   // Pacientes de voz / alumnos de canto (tipo_atencion; la planilla de Fonoar marca 'canto').
   const [filtroTipo, setFiltroTipo] = useState<'todos' | 'voz' | 'canto'>('voz');
+  // Filtro por lugar de atención (solo pacientes de voz).
+  const [filtroLugar, setFiltroLugar] = useState<Lugar | 'todos'>('todos');
   const [errorForm, setErrorForm] = useState('');
   const [guardando, setGuardando] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
@@ -147,6 +156,10 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
     loadPacientes();
   };
 
+  const visibles = pacientes
+    .filter(p => filtroTipo === 'todos' || (filtroTipo === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto'))
+    .filter(p => filtroTipo !== 'voz' || filtroLugar === 'todos' || lugarPaciente(p) === filtroLugar);
+
   const set = (field: string) => (v: string) => setForm(prev => ({ ...prev, [field]: v }));
 
   return (
@@ -166,6 +179,33 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
           <span className="text-[11px] text-slate-500">Los alumnos no son pacientes: su repertorio, rutina y clases están en la sección «Canto (alumnos)».</span>
         )}
       </div>
+
+      {/* Filtro por lugar de atención: cada lugar con su color e ícono */}
+      {filtroTipo === 'voz' && (() => {
+        const deVoz = pacientes.filter(p => p.tipo_atencion !== 'canto');
+        const lugares: Lugar[] = ['fonoar_la_plata', 'due_brandsen', 'virtual', 'otro', 'sin_lugar'];
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => setFiltroLugar('todos')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${filtroLugar === 'todos'
+                ? 'bg-slate-800 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                : 'bg-white dark:bg-white/5 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10'}`}>
+              Todos los lugares <span className="opacity-70">({deVoz.length})</span>
+            </button>
+            {lugares.map(l => {
+              const e = LUGARES[l];
+              const n = deVoz.filter(p => lugarPaciente(p) === l).length;
+              if (l === 'sin_lugar' && n === 0) return null;
+              return (
+                <button key={l} onClick={() => setFiltroLugar(l)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${filtroLugar === l ? e.activo : e.chip}`}>
+                  <IconoLugar estilo={e} size={13} /> {e.nombre} <span className="opacity-70">({n})</span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Header Search & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -206,17 +246,25 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
             <FormField label="Nombre completo" value={form.nombre_completo} onChange={set('nombre_completo')} required />
             <FormField label="DNI / Cédula" value={form.dni} onChange={set('dni')} />
             <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Centro de atención</label>
+              <label className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Lugar de atención
+                <LugarBadge lugar={lugarPaciente({ centro: form.centro })} corto />
+              </label>
               <select
                 value={form.centro}
                 onChange={e => setForm({ ...form, centro: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               >
-                <option value="">Sin asignar</option>
+                <option value="">Sin lugar asignado</option>
                 {CENTROS.map(c => (
                   <option key={c.id} value={c.id}>{c.nombre}{c.cuadernilloPropio ? ' (usa su cuadernillo)' : ''}</option>
                 ))}
               </select>
+              {form.centro === 'fonoar_la_plata' && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Si lo atendés por videollamada a través de Fonoar, dejalo en Fonoar y marcá el turno como virtual: se ve como «Fonoar virtual».
+                </p>
+              )}
             </div>
             <FormField label="Obra social" value={form.obra_social} onChange={set('obra_social')} />
             <FormField label="Fecha de nacimiento" value={form.fecha_nacimiento} onChange={set('fecha_nacimiento')} type="date" />
@@ -286,18 +334,23 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                 <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">DNI</th>
                 <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Sexo</th>
                 <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Teléfono</th>
-                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Centro / O. social</th>
+                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Lugar / O. social</th>
                 <th className="px-4 py-3.5 text-right text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
               {loading ? (
                 <tr><td colSpan={6} className="text-center py-10 text-slate-400 font-medium">Cargando nómina de pacientes...</td></tr>
-              ) : pacientes.filter(p => filtroTipo === 'todos' || (filtroTipo === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto')).length === 0 ? (
+              ) : visibles.length === 0 ? (
                 <tr><td colSpan={6} className="text-center py-10 text-slate-400 font-medium">No se encontraron pacientes registrados</td></tr>
-              ) : pacientes.filter(p => filtroTipo === 'todos' || (filtroTipo === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto')).map(p => (
-                <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
-                  <td className="px-4 py-3.5">
+              ) : visibles.map(p => (
+                <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.03] transition-colors">
+                  <td className="px-4 py-3.5" style={{ boxShadow: `inset 4px 0 0 ${estiloLugar(lugarPaciente(p)).color}` }}>
+                    <div className="flex items-center gap-3">
+                    <span className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-sm font-black ${estiloLugar(lugarPaciente(p)).avatar}`}>
+                      {iniciales(p.nombre_completo)}
+                    </span>
+                    <div className="min-w-0">
                     <button
                       onClick={() => {
                         clinical.seleccionarPaciente({
@@ -315,7 +368,7 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                         clinical.cargarPaciente(p.id).catch(() => {});
                         onSelectPaciente(p.id);
                       }}
-                      className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-left text-xs block"
+                      className="font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline text-left text-base sm:text-[17px] leading-snug block"
                     >
                       {p.nombre_completo}
                     </button>
@@ -331,13 +384,15 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                         {p.datos_canto?.pagos?.[MESES[new Date().getMonth()]] ? ` · ${MESES[new Date().getMonth()]}: ${p.datos_canto.pagos[MESES[new Date().getMonth()]]}` : ''}
                       </span>
                     )}
+                    </div>
+                    </div>
                   </td>
                   <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.dni && !p.dni.startsWith('SD-') ? p.dni : '—'}</td>
                   <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.sexo}</td>
                   <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.telefono || '—'}</td>
                   <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">
-                    {nombreCentro(p.centro) || '—'}
-                    {p.obra_social && <span className="block text-[11px] text-slate-500">{p.obra_social}</span>}
+                    <LugarBadge lugar={lugarPaciente(p)} corto />
+                    {p.obra_social && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">{p.obra_social}</span>}
                   </td>
                   <td className="px-4 py-3.5 text-right space-x-1">
                     {p.telefono && (

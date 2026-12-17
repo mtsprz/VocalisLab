@@ -44,7 +44,8 @@ router = APIRouter()
 CENTROS = [
     {"id": "fonoar_la_plata", "nombre": "Fonoar La Plata", "cuadernillo_propio": True},
     {"id": "due_brandsen", "nombre": "DUE Brandsen", "cuadernillo_propio": False},
-    {"id": "virtual", "nombre": "Atención virtual", "cuadernillo_propio": False},
+    {"id": "virtual", "nombre": "Virtual particular", "cuadernillo_propio": False},
+    {"id": "otro", "nombre": "Otro lugar", "cuadernillo_propio": False},
 ]
 CENTRO_FONOAR = "fonoar_la_plata"
 

@@ -9,7 +9,9 @@
 export const ZONA_AR = 'America/Argentina/Buenos_Aires';
 
 export type FormatoVista = 'dia' | 'semana' | 'mes';
-export type FiltroCentro = 'TODOS' | 'fonoar_la_plata' | 'due_brandsen' | 'virtual' | 'CANTO';
+import type { Lugar } from '../centros';
+
+export type FiltroCentro = 'TODOS' | 'fonoar_la_plata' | 'fonoar_virtual' | 'due_brandsen' | 'virtual' | 'otro' | 'CANTO';
 
 /** 'AAAA-MM-DD' del instante en hora de Argentina. */
 export function diaLocal(fecha: string | Date): string {
@@ -47,19 +49,32 @@ export function esCanto(t: any): boolean {
   return /canto/i.test(`${t.motivo || ''} ${t.notas || ''} ${t.pacientes?.tipo_atencion || ''}`);
 }
 
-/** Centro del turno: virtual si la modalidad es virtual; si no, el del paciente. */
+/** Centro del turno: virtual particular si la modalidad es virtual y el
+ * paciente no es de Fonoar; si no, el del paciente (Fonoar sigue siendo
+ * Fonoar aunque el turno sea por videollamada). */
 export function centroTurno(t: any): string {
-  if (esVirtual(t)) return 'virtual';
-  return t.pacientes?.centro || t.centro || '';
+  const c = t.pacientes?.centro || t.centro || '';
+  if (esVirtual(t) && c !== 'fonoar_la_plata') return 'virtual';
+  return c;
 }
 
-/** Pacientes y alumnos de canto no se mezclan: «Todos» y cada centro son
+/** Lugar del turno para colores y filtros:
+ * Fonoar presencial, Fonoar virtual, DUE, virtual particular u otro lugar. */
+export function lugarTurno(t: any): Lugar {
+  if (esCanto(t)) return 'canto';
+  const c = centroTurno(t);
+  if (c === 'fonoar_la_plata') return esVirtual(t) ? 'fonoar_virtual' : 'fonoar_la_plata';
+  if (c === 'due_brandsen' || c === 'virtual' || c === 'otro') return c;
+  return 'sin_lugar';
+}
+
+/** Pacientes y alumnos de canto no se mezclan: «Todos» y cada lugar son
  * solo pacientes clínicos; las clases de canto se ven con su propio filtro. */
 export function pasaFiltroCentro(t: any, filtro: FiltroCentro): boolean {
   if (filtro === 'CANTO') return esCanto(t);
   if (esCanto(t)) return false;
   if (filtro === 'TODOS') return true;
-  return centroTurno(t) === filtro;
+  return lugarTurno(t) === filtro;
 }
 
 /** El turno ya terminó y nadie marcó si vino. */

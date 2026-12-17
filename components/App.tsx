@@ -49,6 +49,15 @@ const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = 
   { id: 'canto', label: 'Canto (alumnos)', icon: <MicVocal size={20} /> },
 ];
 
+// Secciones del menú, cada una con su color, para ubicarse de un vistazo.
+const SECCIONES: { titulo: string; color: string; ids: ActiveModule[] }[] = [
+  { titulo: 'Día a día', color: 'text-sky-600 dark:text-sky-300', ids: ['dashboard', 'agenda', 'pacientes', 'ficha'] },
+  { titulo: 'Evaluación', color: 'text-teal-600 dark:text-teal-300', ids: ['anamnesis', 'escalas', 'analisis', 'sesiones', 'grabador'] },
+  { titulo: 'Tratamiento', color: 'text-amber-600 dark:text-amber-300', ids: ['recomendacion', 'pitch', 'sala', 'cuadernillo', 'practica'] },
+  { titulo: 'Extras', color: 'text-violet-600 dark:text-violet-300', ids: ['imagenes'] },
+  { titulo: 'Clases de canto', color: 'text-pink-600 dark:text-pink-300', ids: ['canto'] },
+];
+
 function AppInner() {
   const { user, logout } = useAuth();
   const clinical = useClinical();
@@ -192,11 +201,13 @@ function AppInner() {
             </div>
           </div>
           <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.map((item) => {
+              const seccion = SECCIONES.find(sec => sec.ids[0] === item.id);
+              return (
               <React.Fragment key={item.id}>
-              {item.id === 'canto' && (
-                <p className="pt-3 mt-2 px-3 border-t border-gray-100 dark:border-gray-800 text-[10px] font-bold uppercase tracking-widest text-pink-500">
-                  Clases de canto
+              {seccion && (
+                <p className={`pt-3 pb-1 px-3 text-[11px] font-bold uppercase tracking-widest ${seccion.color} ${item.id === 'dashboard' ? '' : 'mt-1 border-t border-gray-100 dark:border-white/5'}`}>
+                  {seccion.titulo}
                 </p>
               )}
               <button
@@ -214,7 +225,8 @@ function AppInner() {
                 {activeModule === item.id && <ChevronRight size={16} className="ml-auto text-indigo-400 dark:text-indigo-400" />}
               </button>
               </React.Fragment>
-            ))}
+              );
+            })}
           </nav>
           <div className="p-3 border-t border-gray-100 dark:border-gray-800">
             <p className="text-[10px] text-gray-400 dark:text-gray-500 text-center font-medium">v2.1 — Plataforma Clínica</p>

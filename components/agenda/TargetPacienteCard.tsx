@@ -1,6 +1,7 @@
 import React from 'react';
-import { nombreCentro } from '../centros';
-import { centroTurno, esCanto, sinConfirmar } from './filtrosAgenda';
+import { estiloLugar } from '../centros';
+import { esCanto, lugarTurno, sinConfirmar } from './filtrosAgenda';
+import LugarBadge from '../LugarBadge';
 import { User, Mic, BarChart3, Activity, FileText, Phone, Mail, ExternalLink, Calendar, Video, Clock } from 'lucide-react';
 
 interface PacienteData {
@@ -54,7 +55,12 @@ export default function TargetPacienteCard({
   const paciente = turno.pacientes;
   const pId = turno.paciente_id || paciente?.id;
   const esVirtual = turno.modalidad?.toUpperCase() === 'VIRTUAL' || Boolean(turno.meet_link);
-  const centro = nombreCentro(centroTurno(turno));
+  const lugar = lugarTurno(turno);
+  const estilo = estiloLugar(lugar);
+  const iniciales = (paciente?.nombre_completo || '').trim().split(/\s+/).filter(Boolean);
+  const inicialesStr = iniciales.length
+    ? ((iniciales[0][0] || '') + (iniciales.length > 1 ? iniciales[iniciales.length - 1][0] : '')).toUpperCase()
+    : 'PA';
   const canto = esCanto(turno);
   const pendiente = sinConfirmar(turno);
   // Las notas de importación (origen, obra social, texto original) no son notas clínicas.
@@ -74,29 +80,19 @@ export default function TargetPacienteCard({
   };
 
   return (
-    <div className="bg-white/80 dark:bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-gray-200 dark:border-white/10 p-4 shadow-sm hover:shadow-md transition-all">
+    <div className="bg-white/80 dark:bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-gray-200 dark:border-white/10 border-l-4 p-4 shadow-sm hover:shadow-md transition-all"
+      style={{ borderLeftColor: estilo.color }}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 dark:border-white/5 pb-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 font-black text-sm">
-            {paciente?.nombre_completo ? paciente.nombre_completo.substring(0, 2).toUpperCase() : 'PA'}
+          <div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center font-black text-sm ${estilo.avatar}`}>
+            {inicialesStr}
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className="font-bold text-sm text-gray-900 dark:text-white">
-                {paciente?.nombre_completo || 'Paciente sin registrar'}
-              </h4>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                esVirtual
-                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                  : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800'
-              }`}>
-                {esVirtual ? 'Virtual' : 'Presencial'}
-              </span>
-              {canto && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider bg-pink-100 text-pink-800 dark:bg-pink-950/50 dark:text-pink-300 border border-pink-300 dark:border-pink-800">
-                  Clase de canto
-                </span>
-              )}
+          <div className="min-w-0">
+            <h4 className="font-semibold text-base sm:text-lg leading-snug text-gray-900 dark:text-white">
+              {paciente?.nombre_completo || 'Paciente sin registrar'}
+            </h4>
+            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+              <LugarBadge lugar={lugar} corto />
               {!canto && turno.sesion && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
                   title="Número de sesión del tratamiento (la evaluación va aparte; faltas y cancelaciones no cuentan)">
@@ -104,9 +100,9 @@ export default function TargetPacienteCard({
                 </span>
               )}
             </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-2 mt-0.5">
+            <p className="text-xs text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-2 mt-1">
               <span>{turno.motivo || turno.tipo || 'Consulta Vocal'}</span>
-              {centro && !esVirtual && <span>• {centro}</span>}
+              {!canto && <span>• {esVirtual ? 'Videollamada' : 'Presencial'}</span>}
               {paciente?.obra_social && <span>• {paciente.obra_social}</span>}
               {paciente?.dni && !String(paciente.dni).startsWith('SD-') && <span>• DNI {paciente.dni}</span>}
             </p>

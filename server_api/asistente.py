@@ -65,7 +65,7 @@ _CACHE_CONFIG: dict = {}
 TIPO_TURNO = {"terapia": "tratamiento", "evaluacion": "evaluación", "control": "control",
               "primera_vez": "primera vez", "seguimiento": "seguimiento"}
 NOMBRE_CENTRO = {"fonoar_la_plata": "Fonoar La Plata", "due_brandsen": "DUE Brandsen",
-                 "virtual": "Atención virtual"}
+                 "virtual": "Virtual particular", "otro": "Otro lugar"}
 
 
 # ─── Configuración persistente (tabla asistente_config) ────────────────
@@ -1062,7 +1062,7 @@ ACCIONES = {
                        "afinación y vibrato; se anota en su bitácora de canto. args: {paciente_id}"),
     "crear_paciente": (p_crear_paciente, e_crear_paciente,
                        "Carga un paciente nuevo. args: {nombre_completo, sexo?: 'masculino'|'femenino', centro?: "
-                       "'fonoar_la_plata'|'due_brandsen'|'virtual', obra_social?, ocupacion?, derivador?, notas?}"),
+                       "'fonoar_la_plata'|'due_brandsen'|'virtual'|'otro', obra_social?, ocupacion?, derivador?, notas?}"),
     "abrir_sala": (p_sala, e_sala, "Abre una sala virtual en vivo para el paciente. args: {paciente_id, "
                                    "modo?: 'habla'|'nota'|'canto'|'tmf'}"),
 }
@@ -1578,7 +1578,7 @@ def _sistema() -> str:
         "texto plano, sin Markdown ni tablas; podés usar viñetas con «•»).\n"
         f"Ahora es {DIAS[ahora.weekday()]} {ahora.strftime('%d/%m/%Y %H:%M')} (hora de Argentina).\n"
         f"Próximos días: {calendario}.\n"
-        "Centros: Fonoar La Plata (entrega su propio cuadernillo), DUE Brandsen y Atención virtual.\n"
+        "Centros: Fonoar La Plata (entrega su propio cuadernillo; si el turno es virtual es Fonoar virtual), DUE Brandsen, Virtual particular y Otro lugar.\n"
         "Si un mensaje empieza con «(adjunto pendiente: …)», Matías mandó un archivo: preguntá de qué "
         "paciente o alumno es si no lo dice, y proponé archivar_adjunto (fotos, PDF, informes); para un audio "
         "de un paciente clínico, analizar_audio (tipo_muestra 'vocal' si es una vocal sostenida, 'habla' si "

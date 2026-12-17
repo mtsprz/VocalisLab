@@ -10,6 +10,8 @@ import NuevoTurnoModal from './NuevoTurnoModal';
 import ImportarAgendaFonoar from './ImportarAgendaFonoar';
 import ImportarPlanillaCanto from './ImportarPlanillaCanto';
 import { FiltroCentro, diaLocal, esVirtual, pasaFiltroCentro, rangoVista } from './filtrosAgenda';
+import { estiloLugar } from '../centros';
+import { IconoLugar } from '../LugarBadge';
 import ZoomTeleconsulta from '../ZoomTeleconsulta';
 import { useAuth } from '../AuthContext';
 
@@ -153,7 +155,7 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
 
   const conteoCentro = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const f of ['TODOS', 'fonoar_la_plata', 'due_brandsen', 'virtual', 'CANTO'] as FiltroCentro[]) {
+    for (const f of ['TODOS', 'fonoar_la_plata', 'fonoar_virtual', 'due_brandsen', 'virtual', 'otro', 'CANTO'] as FiltroCentro[]) {
       c[f] = turnosDelRango.filter(t => pasaFiltroCentro(t, f)).length;
     }
     return c;
@@ -346,21 +348,26 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
 
       {/* Filtro por centro y alumnos de canto */}
       <div className="flex flex-wrap gap-2">
-        {([
-          ['TODOS', '🩺 Pacientes'], ['fonoar_la_plata', 'Fonoar La Plata'], ['due_brandsen', 'DUE Brandsen'],
-          ['virtual', 'Virtual'], ['CANTO', '🎤 Alumnos de canto'],
-        ] as [FiltroCentro, string][]).map(([id, label]) => (
+        {(['TODOS', 'fonoar_la_plata', 'fonoar_virtual', 'due_brandsen', 'virtual', 'otro', 'CANTO'] as FiltroCentro[]).map(id => {
+          const e = id === 'TODOS' ? null : estiloLugar(id === 'CANTO' ? 'canto' : id);
+          // «Otro lugar» y «Fonoar virtual» aparecen solo si hay turnos o están elegidos.
+          if ((id === 'otro' || id === 'fonoar_virtual') && !conteoCentro[id] && filtroCentro !== id) return null;
+          return (
           <React.Fragment key={id}>
             {id === 'CANTO' && <span className="self-center mx-1 h-5 w-px bg-gray-300 dark:bg-white/15" />}
             <button onClick={() => setFiltroCentro(id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                filtroCentro === id
-                  ? (id === 'CANTO' ? 'bg-pink-600 text-white border-pink-600' : 'bg-indigo-600 text-white border-indigo-600')
-                  : 'bg-white/80 dark:bg-white/5 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10 hover:border-indigo-400'}`}>
-              {label} <span className="opacity-70">({conteoCentro[id] || 0})</span>
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                e
+                  ? (filtroCentro === id ? e.activo : e.chip)
+                  : (filtroCentro === id
+                    ? 'bg-slate-800 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                    : 'bg-white/80 dark:bg-white/5 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10')}`}>
+              {e && <IconoLugar estilo={e} size={13} />}
+              {e ? e.nombre : 'Todos los pacientes'} <span className="opacity-70">({conteoCentro[id] || 0})</span>
             </button>
           </React.Fragment>
-        ))}
+          );
+        })}
         {filtroCentro !== 'CANTO' && (conteoCentro.CANTO || 0) > 0 && (
           <span className="self-center text-[11px] text-gray-500 dark:text-gray-400">
             Las clases de canto no se mezclan con los pacientes: están en su filtro y en la sección Canto.

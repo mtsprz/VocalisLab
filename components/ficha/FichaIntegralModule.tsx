@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Loader2, Image as ImageIcon, Film, Columns2, Eye, EyeOff, Sparkles, AlertTriangle, ExternalLink } from 'lucide-react';
-import { nombreCentro } from '../centros';
+import { lugarPaciente, estiloLugar } from '../centros';
+import LugarBadge from '../LugarBadge';
 import PanelPractica from '../practica/PanelPractica';
 import OrientacionClinica from './OrientacionClinica';
 import TratamientoCard from './TratamientoCard';
@@ -94,13 +95,17 @@ export default function FichaIntegralModule({ pacienteId }: Props) {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       {/* Encabezado */}
-      <div className="bg-white/80 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/10 p-5">
-        <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-          <ClipboardList size={20} className="text-indigo-500" /> {p.nombre_completo || p.nombre}
-        </h2>
-        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+      <div className="bg-white/80 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/10 border-l-4 p-5"
+        style={{ borderLeftColor: estiloLugar(lugarPaciente(p)).color }}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ClipboardList size={22} className="text-slate-400 dark:text-slate-500" /> {p.nombre_completo || p.nombre}
+          </h2>
+          <LugarBadge lugar={lugarPaciente(p)} />
+        </div>
+        <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
           {[edad != null && `${edad} años`, p.sexo, p.ocupacion, p.demanda_vocal_horas && `${p.demanda_vocal_horas} h/día de voz`,
-            nombreCentro(p.centro), p.obra_social, p.tipo_atencion === 'canto' && 'Alumno/a de canto'].filter(Boolean).join(' · ')}
+            p.obra_social].filter(Boolean).join(' · ')}
         </p>
         <p className="text-[11px] text-slate-500 mt-1">
           {d.turnos.total} turnos ({d.turnos.realizados} realizados){d.turnos.primero ? ` · desde ${fecha(d.turnos.primero)}` : ''}
