@@ -4,6 +4,7 @@ import {
   ScanLine, Save, FileText
 } from 'lucide-react';
 import { useClinical } from './ClinicalContext';
+import AnagrafReview, { AnagrafGuardado } from './AnagrafReview';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -45,6 +46,9 @@ export default function ExternalAnalysisUpload({ pacienteId }: Props) {
   const [origen, setOrigen] = useState('');
   const [confianza, setConfianza] = useState('');
   const [observaciones, setObservaciones] = useState('');
+  // Informe ANAGRAF: se lee sin IA y se revisa al lado del PDF antes de guardar.
+  const [anagraf, setAnagraf] = useState<{ lectura: any; archivo: File; url: string } | null>(null);
+  const [anagrafGuardado, setAnagrafGuardado] = useState<any | null>(null);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -52,7 +56,24 @@ export default function ExternalAnalysisUpload({ pacienteId }: Props) {
     setUploading(true);
     setError('');
     setSaved(false);
+    setAnagrafGuardado(null);
+    if (anagraf) URL.revokeObjectURL(anagraf.url);
+    setAnagraf(null);
     try {
+      const esPdf = file.name.toLowerCase().endsWith('.pdf') || file.type.includes('pdf');
+      if (esPdf) {
+        const fa = new FormData();
+        fa.append('archivo', file, file.name);
+        fa.append('paciente_id', pacienteId || '');
+        const ra = await fetch(`${BACKEND_URL}/api/analisis-externo/anagraf`, { method: 'POST', body: fa });
+        const da = await ra.json().catch(() => ({}));
+        if (ra.ok && da.es_anagraf) {
+          setValores(null);
+          setAnagraf({ lectura: da, archivo: file, url: URL.createObjectURL(file) });
+          setUploading(false);
+          return;
+        }
+      }
       const fd = new FormData();
       fd.append('archivo', file, file.name);
       const r = await fetch(`${BACKEND_URL}/api/analisis-externo/ocr`, {
@@ -164,7 +185,7 @@ export default function ExternalAnalysisUpload({ pacienteId }: Props) {
         <div className="px-5 pb-5 space-y-4 border-t border-gray-100 dark:border-white/5 pt-4">
           <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-700 hover:border-indigo-400 dark:hover:border-indigo-500 cursor-pointer text-xs font-bold text-gray-600 dark:text-gray-300 transition-all">
             {uploading
-              ? <><Loader2 size={16} className="animate-spin" /> Procesando con IA…</>
+              ? <><Loader2 size={16} className="animate-spin" /> Leyendo el informe…</>
               : <><Upload size={16} /> Subir informe (PDF —también escaneado—, foto o captura)</>}
             <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleFile} disabled={uploading} />
           </label>
@@ -174,6 +195,23 @@ export default function ExternalAnalysisUpload({ pacienteId }: Props) {
               <AlertCircle size={14} /> {error}
             </p>
           )}
+
+          {anagraf && (
+            <AnagrafReview lectura={anagraf.lectura} archivo={anagraf.archivo} pdfUrl={anagraf.url}
+              pacienteId={pacienteId}
+              onGuardado={(r) => {
+                const m = r.metrics || {};
+                clinical.setAcustica({
+                  f0_mean: m.f0_mean ?? undefined, f1_hz: m.f1_hz ?? undefined, f2_hz: m.f2_hz ?? undefined,
+                  origen: 'externo:ANAGRAF',
+                });
+                clinical.markStep('analisis');
+                URL.revokeObjectURL(anagraf.url);
+                setAnagraf(null);
+                setAnagrafGuardado(r);
+              }} />
+          )}
+          {anagrafGuardado && <AnagrafGuardado resultado={anagrafGuardado} />}
 
           {valores && (
             <>

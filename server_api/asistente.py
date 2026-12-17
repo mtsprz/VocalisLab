@@ -2192,12 +2192,12 @@ def registrar_asistencia(turno_id: str, codigo: str) -> str:
 
 def registrar_protocolo(paciente_id: str, codigo: str) -> str:
     """Botón «Ya tengo el análisis» / «Ya anoté las indicaciones» / «Ya lo derivé al ORL»."""
-    from protocolo import CODIGOS, PROTOCOLOS, marcar
+    from protocolo import CODIGOS, marcar, texto_de_paso
     paso = CODIGOS.get(codigo)
     if not paso:
         return "No reconozco ese paso."
     marcar(paciente_id, paso)
-    texto = next(p["texto"] for prot in PROTOCOLOS.values() for p in prot["pasos"] if p["id"] == paso)
+    texto = texto_de_paso(paso)
     return f"✅ Anotado para {_nombre_paciente(paciente_id)}: {texto[0].lower() + texto[1:]}."
 
 

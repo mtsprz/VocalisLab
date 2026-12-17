@@ -222,6 +222,19 @@ async def ocr_analisis_externo(archivo: UploadFile = File(...)):
     ctype = (archivo.content_type or "").lower()
     es_pdf = fname.endswith(".pdf") or "pdf" in ctype
 
+    # Informes ANAGRAF: se leen con reglas fijas y nunca se mandan a un modelo.
+    if es_pdf:
+        try:
+            from anagraf import es_anagraf, textos_de_pdf
+            if any(es_anagraf(t) for _, t in textos_de_pdf(data)):
+                return JSONResponse(content={
+                    "ok": False, "es_anagraf": True,
+                    "error": "Es un informe ANAGRAF: se lee sin IA desde /api/analisis-externo/anagraf.",
+                })
+        except Exception as e:
+            print(f"[externo_ocr] control ANAGRAF falló: {str(e)[:150]}")
+            return JSONResponse(content={"ok": False, "error": "No pude revisar el PDF. Probá de nuevo."})
+
     try:
         mime = "application/pdf" if es_pdf else "image/jpeg"
         if fname.endswith(".png") or "png" in ctype:

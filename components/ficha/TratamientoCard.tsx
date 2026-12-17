@@ -5,7 +5,9 @@ import React, { useEffect, useState } from 'react';
  * sesiones de tratamiento numeradas (en general 8: 9 encuentros en total), con
  * asistencia. Faltas y cancelaciones no consumen número.
  * Abajo, el protocolo del centro (Fonoar o tu práctica): qué falta y casillas
- * para marcar lo que pasa en papel.
+ * para marcar lo que pasa en papel. En Fonoar, el análisis acústico inicial y
+ * el final (con «Ya lo pedí» mientras se espera el resultado) y, cuando están
+ * los dos, la comparación lado a lado.
  * Si el paciente ya venía de antes de la app, se fija el número real de una
  * sesión y las demás se recalculan.
  */
@@ -145,9 +147,49 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
                 )}
                 <span className={p.urgente ? 'font-bold text-red-600' : p.hecho ? 'line-through opacity-60' : ''}>{p.texto}</span>
                 {p.como && p.como !== 'lo veo en la app' && <span className="opacity-60">({p.como})</span>}
+                {p.pedible && (
+                  <button type="button" onClick={() => marcarPaso(p.paso_pedido, true)}
+                    className="ml-auto px-2 py-0.5 rounded border border-sky-400 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40">
+                    Ya lo pedí
+                  </button>
+                )}
+                {p.pedido && (
+                  <button type="button" onClick={() => marcarPaso(p.paso_pedido, false)}
+                    className="ml-auto opacity-60 hover:opacity-100 underline" title="Quitar la marca de pedido">
+                    quitar «pedido»
+                  </button>
+                )}
               </li>
             ))}
           </ul>
+          {prot.comparacion && (prot.comparacion.filas || []).length > 0 && (
+            <div className="mt-3">
+              <h5 className="text-[11px] font-bold text-slate-900 dark:text-white">
+                Análisis inicial y final{prot.comparacion.programa ? ` (${prot.comparacion.programa})` : ''}
+              </h5>
+              <table className="mt-1 text-[11px] text-slate-700 dark:text-slate-200">
+                <thead>
+                  <tr className="opacity-70">
+                    <th className="text-left pr-3 font-medium">Valor</th>
+                    <th className="text-right pr-3 font-medium">Inicial {prot.comparacion.inicial_fecha.split('-').reverse().join('/')}</th>
+                    <th className="text-right pr-3 font-medium">Final {prot.comparacion.final_fecha.split('-').reverse().join('/')}</th>
+                    <th className="text-left font-medium">Referencia</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prot.comparacion.filas.map((f: any) => (
+                    <tr key={f.clave}>
+                      <td className="pr-3">{f.nombre}</td>
+                      <td className="text-right pr-3">{f.inicial} {f.unidad}</td>
+                      <td className="text-right pr-3">{f.final} {f.unidad}</td>
+                      <td className="opacity-70">{f.referencia}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {prot.comparacion.nota && <p className="text-[11px] opacity-70 mt-1">{prot.comparacion.nota}</p>}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -403,6 +403,8 @@ from tratamiento import router as tratamiento_router
 app.include_router(tratamiento_router)
 from protocolo import router as protocolo_router
 app.include_router(protocolo_router)
+from anagraf import router as anagraf_router
+app.include_router(anagraf_router)
 from canto import router as canto_router
 app.include_router(canto_router)
 try:

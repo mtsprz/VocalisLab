@@ -493,7 +493,17 @@ async def guardar_analisis(
     cross_check_json: str = Form("{}"),
     charts_json: str = Form("{}"),
     modo: str = Form("clinico"),
+    fecha: str = Form(""),
 ):
+    # Fecha del estudio (YYYY-MM-DD) cuando se carga un informe externo: así
+    # queda con el día en que se hizo y no con el día en que se cargó.
+    fecha_estudio = None
+    if fecha.strip():
+        try:
+            from datetime import date as _date
+            fecha_estudio = _date.fromisoformat(fecha.strip()[:10]).isoformat() + "T12:00:00-03:00"
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Fecha del estudio inválida (usá AAAA-MM-DD)")
     try:
         metrics = json.loads(metrics_json) if metrics_json.startswith("{") else {}
         cross_check = json.loads(cross_check_json) if cross_check_json.startswith("{") else {}
@@ -530,6 +540,8 @@ async def guardar_analisis(
         "graficos_json": charts,
         "modo": modo,
     }
+    if fecha_estudio:
+        data["fecha"] = fecha_estudio
     result = _db_insert("analisis_acusticos", data)
     return JSONResponse(content=result)
 
