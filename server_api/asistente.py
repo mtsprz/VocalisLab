@@ -1468,6 +1468,32 @@ HERRAMIENTAS.update({
                                 "los dijo Matías, duracion_min?: 45}"),
     "horario_atencion": (h_horario, "Días y horas en que atiende Matías. args: {}"),
 })
+
+
+def h_sugerir_ejercicios(paciente_id: str = "", caso: str = "") -> dict:
+    """Ejercicios del banco sugeridos para un paciente o un caso descripto, con justificación,
+    dosis, precauciones y fuente. Al modelo van datos sin nombre ni contacto (ver ejercicios_bot)."""
+    import ejercicios_bot as EB
+    if paciente_id:
+        datos = EB.datos_paciente(_sb(), paciente_id)
+        extra = EB.limpiar_texto(caso, "")
+        if extra and not datos.get("error"):
+            datos["caso"]["nota_de_matias"] = extra
+            datos["diagnostico"] += " . " + extra
+            datos["fuentes"]["tu mensaje"] = extra
+    elif str(caso or "").strip():
+        datos = EB.datos_caso_libre(caso)
+    else:
+        return {"error": "Falta el paciente o la descripción del caso."}
+    # El texto ya viene armado (fuentes del banco): se manda tal cual, sin reescribir.
+    return {"mensaje_final": EB.sugerir(datos)["texto"]}
+
+
+HERRAMIENTAS["sugerir_ejercicios"] = (
+    h_sugerir_ejercicios,
+    "Sugiere ejercicios del Cuadernillo para un diagnóstico, con justificación, dosis, precauciones y fuente. "
+    "args: {paciente_id?: de buscar_paciente, caso?: el diagnóstico y los datos que contó Matías}. Usala cuando "
+    "pida ejercicios para un paciente o un cuadro; su respuesta se le manda tal cual.")
 ACCIONES.update({
     "bloquear_horario": (p_bloquear, e_bloquear,
                          "Bloquea la agenda (vacaciones, congreso, trámite). args: {fecha, desde?: hora, hasta?: "
@@ -1646,6 +1672,8 @@ def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = N
                     resultado = HERRAMIENTAS[nombre][0](**args)
                 except Exception as e:
                     resultado = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+                if isinstance(resultado, dict) and resultado.get("mensaje_final"):
+                    return str(resultado["mensaje_final"])
             mensajes.append({"role": "assistant", "content": json.dumps(decision, ensure_ascii=False)})
             mensajes.append({"role": "user", "content": f"Resultado de {nombre}: {_resultado_texto(resultado)}"})
             continue
@@ -1811,9 +1839,14 @@ AYUDA = (
     "«a Juan dejale fijo los martes a las 18», «los sábados no atiendo».\n"
     "• Evolución: al terminar la sesión, dictame cómo le fue («Juan: trabajamos SOVTE, mejoró el ataque, "
     "para casa tubo en agua») y la guardo en su historia.\n"
+    "• Ejercicios: «/ejercicios Ana Gómez» (paciente cargado) o «/ejercicios nódulos bilaterales, docente, "
+    "GRBAS G2R1B1» (caso libre, sin nombres ni contacto). Te sugiero ejercicios del Cuadernillo con el porqué, "
+    "la dosis, las precauciones y la fuente, para que evalúes vos.\n"
     "• Antes de cada turno te mando un resumen del paciente.\n\n"
-    "Comandos: /hoy /manana /semana /huecos /pendientes /repaso /ayuda"
+    "Comandos: /hoy /manana /semana /huecos /pendientes /repaso /ejercicios /ayuda"
 )
+
+COMANDOS_VERSION = 4  # subir cuando cambia la lista, para volver a publicarla en Telegram
 
 COMANDOS = [
     {"command": "hoy", "description": "Turnos de hoy"},
@@ -1822,6 +1855,7 @@ COMANDOS = [
     {"command": "huecos", "description": "Horarios libres de hoy y mañana"},
     {"command": "pendientes", "description": "Qué falta completar de los próximos pacientes"},
     {"command": "repaso", "description": "Repaso clínico de los pacientes de hoy"},
+    {"command": "ejercicios", "description": "Ejercicios sugeridos para un paciente o un diagnóstico"},
     {"command": "ayuda", "description": "Qué puede hacer el asistente"},
 ]
 
@@ -1904,7 +1938,32 @@ def comando(texto: str):
         return _texto_pendientes()
     if cmd == "/repaso":
         return repaso_del_dia() or "Hoy no hay turnos para repasar."
+    if cmd == "/ejercicios":
+        return texto_ejercicios(texto.split(None, 1)[1] if len(texto.split(None, 1)) > 1 else "")
     return None
+
+
+def texto_ejercicios(resto: str) -> str:
+    """/ejercicios <paciente>[: nota] o /ejercicios <caso libre>."""
+    resto = (resto or "").strip()
+    if not resto:
+        return ("Decime para quién o para qué cuadro. Por ejemplo:\n"
+                "• /ejercicios Ana Gómez\n"
+                "• /ejercicios Ana Gómez: ahora canta en un coro\n"
+                "• /ejercicios nódulos bilaterales, docente de 35 años, GRBAS G2R1B1, TMF 9 s\n"
+                "En el caso libre no pongas nombres ni datos de contacto.")
+    quien, _sep, nota = resto.partition(":")
+    if len(quien.split()) <= 5:
+        hallados = h_buscar_paciente(quien).get("pacientes") or []
+        if len(hallados) == 1:
+            res = h_sugerir_ejercicios(paciente_id=hallados[0]["paciente_id"], caso=nota)
+            return res.get("mensaje_final") or res.get("error") or "No pude armar las sugerencias."
+        if len(hallados) > 1:
+            return ("Hay varios pacientes con ese nombre. Escribilo más completo:\n"
+                    + "\n".join(f"• {h['nombre']}" + (f" ({h['centro']})" if h.get("centro") else "")
+                                 for h in hallados[:8]))
+    res = h_sugerir_ejercicios(caso=resto)
+    return res.get("mensaje_final") or res.get("error") or "No pude armar las sugerencias."
 
 
 # ─── Avisos proactivos ─────────────────────────────────────────────────
@@ -2100,9 +2159,9 @@ async def estado():
             info["bot_usuario"] = me["result"].get("username", "")
             config_guardar("bot_usuario", info["bot_usuario"])
     # Bots activados antes de la fase 2: publica el menú de comandos una vez.
-    if info["bot_configurado"] and info["vinculado"] and config_leer("comandos_version") != 3:
+    if info["bot_configurado"] and info["vinculado"] and config_leer("comandos_version") != COMANDOS_VERSION:
         if _tg("setMyCommands", {"commands": COMANDOS}).get("ok"):
-            config_guardar("comandos_version", 3)
+            config_guardar("comandos_version", COMANDOS_VERSION)
     return info
 
 
@@ -2125,7 +2184,7 @@ async def activar(request: Request):
     if not wh.get("ok"):
         raise HTTPException(status_code=502, detail=f"No se pudo conectar Telegram: {wh.get('description')}")
     _tg("setMyCommands", {"commands": COMANDOS})
-    config_guardar("comandos_version", 3)
+    config_guardar("comandos_version", COMANDOS_VERSION)
     codigo = secrets.token_hex(4)
     config_guardar("codigo_vinculacion", {"codigo": codigo, "vence": int(time.time()) + 1800})
     return {"ok": True, "bot_usuario": usuario, "enlace": f"https://t.me/{usuario}?start={codigo}",
@@ -2248,6 +2307,8 @@ def _procesar_update(update: dict) -> None:
         _responder(chat_id, resolver_pendiente(chat_id, corto in {_norm(x) for x in SI}))
         return
 
+    if _norm(texto).startswith("/ejercicios"):
+        _tg("sendChatAction", {"chat_id": chat_id, "action": "typing"})  # tarda unos segundos
     rapido = comando(texto)
     if rapido is not None:
         enviar(rapido, chat_id)
