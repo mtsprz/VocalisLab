@@ -6,6 +6,7 @@ import {
   Flag, ArrowLeft, Stethoscope
 } from 'lucide-react';
 import ZoomEmbedded from './ZoomEmbedded';
+import PedidoFirmadoCard from './ficha/PedidoFirmadoCard';
 import { useClinical } from './ClinicalContext';
 import { useAuth } from './AuthContext';
 import { firmaProfesional } from './clinicalUtils';
@@ -612,6 +613,7 @@ export default function VideoconferenciaModule({ turno: turnoInicial, onNavigate
                   placeholder="Síntesis de la sesión, respuesta del paciente, plan…"
                   className="w-full px-3 py-2 bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl text-xs text-gray-900 dark:text-white" />
               </div>
+              {pId && <PedidoFirmadoCard pacienteId={pId} />}
               <div className="flex flex-wrap gap-2 justify-end">
                 <button onClick={() => setShowResumen(false)} className="px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-700 text-xs font-bold text-gray-600 dark:text-gray-300">
                   Seguir en sesión

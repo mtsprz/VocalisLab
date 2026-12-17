@@ -4,6 +4,7 @@ import { nombreCentro } from '../centros';
 import PanelPractica from '../practica/PanelPractica';
 import OrientacionClinica from './OrientacionClinica';
 import TratamientoCard from './TratamientoCard';
+import PedidoFirmadoCard from './PedidoFirmadoCard';
 import { fechaCorta, fechaHora, edad as edadDe } from '../../utils/fechas';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
@@ -108,6 +109,7 @@ export default function FichaIntegralModule({ pacienteId }: Props) {
       </div>
 
       {p.tipo_atencion !== 'canto' && <TratamientoCard pacienteId={pacienteId} />}
+      {p.tipo_atencion !== 'canto' && <PedidoFirmadoCard pacienteId={pacienteId} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Tarjeta titulo="Cuadro clínico">

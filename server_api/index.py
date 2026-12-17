@@ -405,6 +405,8 @@ from protocolo import router as protocolo_router
 app.include_router(protocolo_router)
 from anagraf import router as anagraf_router
 app.include_router(anagraf_router)
+from pedidos import router as pedidos_router
+app.include_router(pedidos_router)
 from canto import router as canto_router
 app.include_router(canto_router)
 try:
