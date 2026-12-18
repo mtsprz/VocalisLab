@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard, Calendar, Users, FileText, Mic, BarChart3, Music,
   Stethoscope, Activity, ChevronRight, Menu, X, Sun, Moon, Sparkles, LogOut,
-  AudioWaveform, Video, ClipboardList, Dumbbell, MicVocal, ScanLine
+  AudioWaveform, Video, ClipboardList, Dumbbell, MicVocal, ScanLine, FileSignature
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import LoginScreen from './LoginScreen';
@@ -16,6 +16,7 @@ import EscalasModule from './EscalasModule';
 import FichaIntegralModule from './ficha/FichaIntegralModule';
 import AnalisisModule from './AnalisisModule';
 import InformesExternosModule from './InformesExternosModule';
+import InformesRedaccionModule from './InformesRedaccionModule';
 import CuadernilloModule from './CuadernilloModule';
 import PitchMeterModule from './PitchMeterModule';
 import SalaVirtualModule from './sala/SalaVirtualModule';
@@ -28,7 +29,7 @@ import PracticaModule from './practica/PracticaModule';
 import CantoModule from './canto/CantoModule';
 import { cantidadDeBorradores, borrarTodosLosBorradores } from '../utils/borradorAnamnesis';
 
-type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'informes' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica' | 'canto';
+type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'informes' | 'redactar' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica' | 'canto';
 
 const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
@@ -39,6 +40,7 @@ const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = 
   { id: 'escalas', label: 'Riesgo & Escalas', icon: <BarChart3 size={20} /> },
   { id: 'analisis', label: 'Análisis Praat', icon: <Activity size={20} /> },
   { id: 'informes', label: 'Informes externos', icon: <ScanLine size={20} /> },
+  { id: 'redactar', label: 'Redactar informes', icon: <FileSignature size={20} /> },
   { id: 'sesiones', label: 'Voz y sesiones', icon: <AudioWaveform size={20} /> },
   { id: 'grabador', label: 'Grabar / subir audio', icon: <Mic size={20} /> },
   { id: 'recomendacion', label: 'Motor Terapéutico', icon: <Sparkles size={20} /> },
@@ -54,7 +56,7 @@ const NAV_ITEMS: { id: ActiveModule; label: string; icon: React.ReactNode }[] = 
 // Secciones del menú, cada una con su color, para ubicarse de un vistazo.
 const SECCIONES: { titulo: string; color: string; ids: ActiveModule[] }[] = [
   { titulo: 'Día a día', color: 'text-sky-600 dark:text-sky-300', ids: ['dashboard', 'agenda', 'pacientes', 'ficha'] },
-  { titulo: 'Evaluación', color: 'text-teal-600 dark:text-teal-300', ids: ['anamnesis', 'escalas', 'analisis', 'informes', 'sesiones', 'grabador'] },
+  { titulo: 'Evaluación', color: 'text-teal-600 dark:text-teal-300', ids: ['anamnesis', 'escalas', 'analisis', 'informes', 'redactar', 'sesiones', 'grabador'] },
   { titulo: 'Tratamiento', color: 'text-amber-600 dark:text-amber-300', ids: ['recomendacion', 'pitch', 'sala', 'cuadernillo', 'practica'] },
   { titulo: 'Extras', color: 'text-violet-600 dark:text-violet-300', ids: ['imagenes'] },
   { titulo: 'Clases de canto', color: 'text-pink-600 dark:text-pink-300', ids: ['canto'] },
@@ -140,6 +142,8 @@ function AppInner() {
         return <AnalisisModule pacienteId={selectedPacienteId} />;
       case 'informes':
         return <InformesExternosModule pacienteId={selectedPacienteId} />;
+      case 'redactar':
+        return <InformesRedaccionModule pacienteId={selectedPacienteId} />;
       case 'sesiones':
         return <SesionesVozModule pacienteId={selectedPacienteId} />;
       case 'grabador':

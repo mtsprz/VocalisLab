@@ -409,6 +409,8 @@ from pedidos import router as pedidos_router
 app.include_router(pedidos_router)
 from canto import router as canto_router
 app.include_router(canto_router)
+from informes_redaccion import router as informes_redaccion_router
+app.include_router(informes_redaccion_router)
 try:
     from companion import router as companion_router, start_companion_worker
     app.include_router(companion_router)
