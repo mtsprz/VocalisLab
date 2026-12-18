@@ -10,6 +10,8 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
 interface Props {
   pacienteId: string | null;
+  /** Arranca abierta (en la sección «Informes externos»). */
+  abierto?: boolean;
 }
 
 const EDITABLE_FIELDS: { key: string; label: string; unit: string }[] = [
@@ -35,9 +37,9 @@ const EDITABLE_FIELDS: { key: string; label: string; unit: string }[] = [
   { key: 'f4_hz', label: 'F4', unit: 'Hz' },
 ];
 
-export default function ExternalAnalysisUpload({ pacienteId }: Props) {
+export default function ExternalAnalysisUpload({ pacienteId, abierto = false }: Props) {
   const clinical = useClinical();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(abierto);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
