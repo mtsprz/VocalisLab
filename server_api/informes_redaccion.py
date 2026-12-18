@@ -1139,6 +1139,19 @@ def ia_seccion(seccion: dict, datos: dict, trat: dict = None, tipo: str = "libre
     return {"texto": texto[:MAX_TEXTO], "avisos": avisos}
 
 
+def poner_en_marca(texto: str, marca: str, valor: str) -> str:
+    """Pone el valor en lugar de la primera aparición de la marca. Si la marca cerraba
+    una oración, el valor lleva su punto."""
+    k = texto.index(marca)
+    despues = texto[k + len(marca):]
+    v = (valor or "").strip()
+    if v and not re.search(r"[.!?:;,]$", v) and re.match(r"(\s*$|\s*\n|\s+[A-ZÁÉÍÓÚÑ¿«(])", despues):
+        v += "."
+    final = texto[:k] + v + despues
+    final = re.sub(r"[ \t]{2,}", " ", final)
+    return re.sub(r" +([.,;:])", r"\1", final).strip()
+
+
 def ia_marca(seccion: dict, marca: str, datos: dict, trat: dict = None, tipo: str = "libre",
              destinatario: str = "orl") -> dict:
     """Completa SOLO una marca «[completar…]» o «[elegir…]» con lo que la ficha sostiene.
@@ -1167,7 +1180,7 @@ def ia_marca(seccion: dict, marca: str, datos: dict, trat: dict = None, tipo: st
               "Respondé SOLO JSON: {\"completo\": true|false, \"texto\": \"...\", \"fuentes\": \"qué datos del CASO usaste\", "
               "\"pregunta\": \"...\"}\n\nCASO:\n" + json.dumps(caso, ensure_ascii=False, default=str) +
               "\n\nTEXTO ACTUAL DE LA SECCIÓN:\n" + actual)
-    data = _llm_json(prompt, max_tokens=1500) or {}
+    data = _llm_json(prompt, max_tokens=3000) or {}
     nuevo = re.sub(r"\s+", " ", str(data.get("texto") or "")).strip().rstrip(".")
     if not data.get("completo") or not nuevo or MARCA.search(nuevo):
         pregunta = _limpio(seud.reponer(str(data.get("pregunta") or "")))[:300]
@@ -1179,12 +1192,11 @@ def ia_marca(seccion: dict, marca: str, datos: dict, trat: dict = None, tipo: st
                 "avisos": []}
     nuevo = seud.reponer(nuevo)
     nuevo, ajenos = marcar_ajenos(nuevo, numeros_permitidos(caso, actual, trat or {}))
-    k = texto.index(marca)
-    final = texto[:k] + nuevo + texto[k + len(marca):]
+    final = poner_en_marca(texto, marca, nuevo)
     final = re.sub(r"[ \t]{2,}", " ", final)
     final = re.sub(r" +([.,;:])", r"\1", final).strip()
     avisos = [f"Marqué para revisar {', '.join(ajenos[:4])}: no está en la ficha."] if ajenos else []
-    return {"completo": True, "texto": final[:MAX_TEXTO], "avisos": avisos,
+    return {"completo": True, "texto": final[:MAX_TEXTO], "relleno": nuevo, "avisos": avisos,
             "fuentes": _limpio(data.get("fuentes"))[:300]}
 
 
@@ -1607,12 +1619,21 @@ async def nuevo_borrador(pid: str, pedido: PedidoBorrador):
         raise HTTPException(400, str(e))
 
 
+LIMITE_IA = 75  # segundos: más que eso, se avisa en vez de dejar la pantalla esperando
+
+
+async def _con_limite(fn, *args):
+    """Corre la IA en otro hilo con un tope de tiempo (si se pasa, lanza TimeoutError)."""
+    import asyncio
+    return await asyncio.wait_for(asyncio.to_thread(fn, *args), LIMITE_IA)
+
+
 @router.post("/api/redaccion-informes/{pid}/ia/redactar")
 async def redactar_ia(pid: str, pedido: PedidoIA):
     import asyncio
     datos, trat = await _datos(pid)
     try:
-        return await asyncio.to_thread(ia_redactar, _dict(pedido.informe), datos, trat, pedido.instruccion)
+        return await _con_limite(ia_redactar, _dict(pedido.informe), datos, trat, pedido.instruccion)
     except Exception as e:
         print(f"[informes_redaccion] IA redactar: {e}")
         raise HTTPException(503, AVISO_IA)
@@ -1623,7 +1644,7 @@ async def seccion_ia(pid: str, pedido: PedidoSeccion):
     import asyncio
     datos, trat = await _datos(pid)
     try:
-        return await asyncio.to_thread(ia_seccion, pedido.seccion or {}, datos, trat, pedido.tipo,
+        return await _con_limite(ia_seccion, pedido.seccion or {}, datos, trat, pedido.tipo,
                                        pedido.destinatario, pedido.instruccion, pedido.dictado)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -1637,7 +1658,7 @@ async def marca_ia(pid: str, pedido: PedidoMarca):
     import asyncio
     datos, trat = await _datos(pid)
     try:
-        return await asyncio.to_thread(ia_marca, pedido.seccion or {}, pedido.marca, datos, trat,
+        return await _con_limite(ia_marca, pedido.seccion or {}, pedido.marca, datos, trat,
                                        pedido.tipo, pedido.destinatario)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -1656,7 +1677,7 @@ async def revisar(pid: str, pedido: PedidoRevision):
     if pedido.con_ia:
         try:
             vistas = {(s["clave"], s["original"]) for s in sugerencias}
-            for s in await asyncio.to_thread(ia_revisar, inf, datos, trat):
+            for s in await _con_limite(ia_revisar, inf, datos, trat):
                 if (s["clave"], s["original"]) not in vistas:
                     sugerencias.append(s)
         except Exception as e:

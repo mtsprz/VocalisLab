@@ -394,3 +394,40 @@ def test_endpoint_marca(cliente, monkeypatch):
     r = cliente.post("/api/redaccion-informes/p1/ia/marca",
                      json={"seccion": {"texto": "a [revisar]"}, "marca": "[revisar]"})
     assert r.status_code == 400
+
+
+def test_poner_en_marca_cierra_la_oracion():
+    t = "Asistió a 7 sesiones. [completar: abordaje] Sigue en controles."
+    assert IR.poner_en_marca(t, "[completar: abordaje]", "Se trabajó con sorbete en agua") == \
+        "Asistió a 7 sesiones. Se trabajó con sorbete en agua. Sigue en controles."
+    assert IR.poner_en_marca("Con [elegir: frecuencia] por semana.", "[elegir: frecuencia]", "dos sesiones") == \
+        "Con dos sesiones por semana."
+
+
+def test_ia_lenta_corta_con_aviso_y_no_deja_esperando(cliente, monkeypatch):
+    import time
+    c, _ = cliente
+    monkeypatch.setattr(IR, "LIMITE_IA", 0.3)
+    monkeypatch.setattr(IR, "_llm_json", lambda p, max_tokens=1500: time.sleep(2) or {})
+    r = c.post("/api/redaccion-informes/p1/ia/marca", json={"seccion": {"texto": "a [completar: b]"}, "marca": "[completar: b]"})
+    assert r.status_code == 503
+    r = c.post("/api/redaccion-informes/p1/ia/seccion", json={"seccion": {"texto": "a"}, "instruccion": "más breve"})
+    assert r.status_code == 503
+
+
+def test_tope_de_tiempo_responde_enseguida(monkeypatch):
+    import asyncio
+    import time
+    monkeypatch.setattr(IR, "LIMITE_IA", 0.3)
+
+    async def correr():
+        t0 = time.time()
+        with pytest.raises(asyncio.TimeoutError):
+            await IR._con_limite(time.sleep, 2)
+        return time.time() - t0
+    loop = asyncio.new_event_loop()
+    try:
+        assert loop.run_until_complete(correr()) < 1.0
+    finally:
+        loop.run_until_complete(asyncio.sleep(2))
+        loop.close()

@@ -28,8 +28,20 @@ type Informe = {
 };
 type Sugerencia = { clave: string; titulo: string; tipo: string; original: string; propuesta: string | null; motivo: string; origen: string };
 
-async function pedir(url: string, opciones?: RequestInit) {
-  const r = await fetch(url, opciones);
+/** fetch con tope de tiempo: si el servidor o la IA no contestan, se avisa y la pantalla queda libre. */
+async function pedir(url: string, opciones?: RequestInit, segundos = 90) {
+  const ctrl = new AbortController();
+  const reloj = setTimeout(() => ctrl.abort(), segundos * 1000);
+  let r: Response;
+  try {
+    r = await fetch(url, { ...(opciones || {}), signal: ctrl.signal });
+  } catch (e: any) {
+    throw new Error(e?.name === 'AbortError'
+      ? 'El servidor tardó demasiado en contestar. Lo que escribiste sigue acá: probá de nuevo o completalo a mano.'
+      : 'No hay conexión con el servidor. Lo que escribiste sigue acá: probá de nuevo en un momento.');
+  } finally {
+    clearTimeout(reloj);
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : `Error ${r.status}`);
   return j;
@@ -51,7 +63,11 @@ const leerMarca = (m: string) => {
 const ponerEnMarca = (texto: string, marca: string, valor: string) => {
   const k = texto.indexOf(marca);
   if (k < 0) return texto;
-  const nuevo = texto.slice(0, k) + valor + texto.slice(k + marca.length);
+  const despues = texto.slice(k + marca.length);
+  let v = valor.trim();
+  // Si la marca cerraba una oración (después viene mayúscula, salto o fin), el texto puesto lleva su punto.
+  if (v && !/[.!?:;,]$/.test(v) && /^(\s*$|\s*\n|\s+[A-ZÁÉÍÓÚÑ¿«(])/.test(despues)) v += '.';
+  const nuevo = texto.slice(0, k) + v + despues;
   return nuevo.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:])/g, '$1').replace(/[ \t]+\n/g, '\n').trim();
 };
 
@@ -122,7 +138,10 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const [areasAbiertas, setAreasAbiertas] = useState(true);
   const [relleno, setRelleno] = useState<Record<string, string>>({});
   const [dictMarca, setDictMarca] = useState<string | null>(null);
+  const [msgSec, setMsgSec] = useState<{ i: number; texto: string; ok?: boolean } | null>(null);
   const ultimoAreas = useRef<string>('');
+  const infRef = useRef<Informe | null>(null);
+  infRef.current = inf;
   const dict = useDictado();
 
   const registro = useMemo(() => tipos?.destinatarios.find((d: any) => d.id === inf?.destinatario)?.registro || 'tecnico',
@@ -238,15 +257,20 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
 
   const iaSeccion = async (i: number, instr: string, dictado = '') => {
     if (!inf) return;
-    setOcupado(`sec${i}`); setMsg('');
+    setOcupado(`sec${i}`); setMsg(''); setMsgSec({ i, texto: 'La IA está escribiendo… puede tardar hasta un minuto.', ok: true });
     try {
       const r = await pedir(`${API}/${pacienteId}/ia/seccion`, json('POST', {
         tipo: inf.tipo, destinatario: inf.destinatario, seccion: inf.secciones[i], instruccion: instr, dictado,
       }));
-      setSeccion(i, { texto: r.texto }, true);
+      const ult = infRef.current;
+      if (ult && ult.secciones[i]) {
+        setHistorial(h => [...h.slice(-29), ult]);
+        setInf({ ...ult, secciones: ult.secciones.map((s, j) => j === i ? { ...s, texto: r.texto } : s) });
+        setGuardado(false);
+      }
       if (r.avisos?.length) setAvisos(r.avisos);
-      setPedidoSec(null); setDictandoEn(null); dict.setTexto('');
-    } catch (e: any) { setMsg(e.message); }
+      setPedidoSec(null); setDictandoEn(null); dict.setTexto(''); setMsgSec({ i, texto: 'Listo: revisá el texto de la sección.', ok: true });
+    } catch (e: any) { setMsgSec({ i, texto: e.message }); }
     setOcupado('');
   };
 
@@ -288,19 +312,27 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   /** La IA completa SOLO esa marca con lo que haya en la ficha; si no hay datos, la deja como pregunta. */
   const iaMarca = async (i: number, marca: string) => {
     if (!inf) return;
-    setOcupado(`marca${i}`); setMsg('');
+    setOcupado(`marca${i}`); setMsg(''); setMsgSec({ i, texto: 'Buscando en la ficha… puede tardar hasta un minuto. Mientras, podés seguir escribiendo o guardar.', ok: true });
     try {
       const r = await pedir(`${API}/${pacienteId}/ia/marca`, json('POST', {
         tipo: inf.tipo, destinatario: inf.destinatario, seccion: inf.secciones[i], marca,
       }));
-      if (r.completo) {
-        setSeccion(i, { texto: r.texto }, true);
-        setMsg('');
+      const ult = infRef.current;
+      if (r.completo && ult && ult.secciones[i]) {
+        const actual = ult.secciones[i].texto;
+        if (!actual.includes(marca)) { setMsgSec({ i, texto: 'Ese dato ya lo completaste vos: dejé tu texto.', ok: true }); setOcupado(''); return; }
+        const texto = typeof r.relleno === 'string' ? ponerEnMarca(actual, marca, r.relleno) : r.texto;
+        setHistorial(h => [...h.slice(-29), ult]);
+        setInf({ ...ult, secciones: ult.secciones.map((s, j) => j === i ? { ...s, texto } : s) });
+        setGuardado(false);
+        setMsgSec({ i, texto: 'Listo: la IA lo completó con datos de la ficha. Revisalo arriba.', ok: true });
+      } else if (r.completo) {
+        setMsgSec({ i, texto: 'La sección cambió mientras la IA escribía: tocá de nuevo.' });
       } else {
-        setMsg(r.motivo || 'En la ficha no hay datos para completar esto: escribilo o dictalo vos.');
+        setMsgSec({ i, texto: r.motivo || 'En la ficha no hay datos para completar esto: escribilo o dictalo vos.' });
       }
       if (r.avisos?.length) setAvisos(r.avisos);
-    } catch (e: any) { setMsg(e.message); }
+    } catch (e: any) { setMsgSec({ i, texto: e.message }); }
     setOcupado('');
   };
   const irASeccion = (i: number) => {
@@ -339,7 +371,10 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
     setOcupado('guardar'); setMsg('');
     try {
       const g = await pedir(`${API}/${pacienteId}/${inf.id || 'nuevo'}`, json('PUT', cuerpo()));
-      setInf({ ...inf, id: g.id }); setGuardado(true); cargarLista();
+      const enviado = inf;
+      setInf(v => v ? { ...v, id: g.id } : v);
+      setGuardado(infRef.current === enviado);
+      cargarLista();
     } catch (e: any) { setMsg(e.message); }
     setOcupado('');
   };
@@ -355,7 +390,12 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const pdf = async (): Promise<Blob | null> => {
     if (!inf) return null;
     setOcupado('pdf'); setMsg('');
-    const r = await fetch(`${API}/${pacienteId}/pdf`, json('POST', { ...cuerpo(), firmar }));
+    let r: Response;
+    try {
+      r = await fetch(`${API}/${pacienteId}/pdf`, json('POST', { ...cuerpo(), firmar }));
+    } catch {
+      setOcupado(''); setMsg('No hay conexión con el servidor: probá de nuevo en un momento.'); return null;
+    }
     setOcupado('');
     if (!r.ok) { const j = await r.json().catch(() => ({})); setMsg(j.detail || `Error ${r.status}`); return null; }
     return await r.blob();
@@ -569,6 +609,11 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
                   rows={Math.min(14, Math.max(2, Math.ceil(s.texto.length / 90) + (s.texto.match(/\n/g) || []).length))}
                   className={`${campo} mt-2 leading-relaxed ${HAY_MARCA.test(s.texto) ? 'border-amber-400' : ''}`} />
               )}
+              {msgSec?.i === i && (
+                <p className={`mt-2 text-xs ${msgSec.ok ? 'text-indigo-600 dark:text-indigo-300' : 'text-rose-600'}`}>
+                  {msgSec.texto} <button onClick={() => setMsgSec(null)} className="underline ml-1">Ocultar</button>
+                </p>
+              )}
               {!s.tabla && (s.texto.match(MARCA) || []).length > 0 && (
                 <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 p-2 space-y-2 text-xs">
                   <p className="font-semibold text-amber-800 dark:text-amber-200">Para completar en esta sección</p>
@@ -661,7 +706,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
               <input type="checkbox" checked={firmar} onChange={e => setFirmar(e.target.checked)} /> Con mi firma
             </label>
             <div className="flex flex-wrap gap-2">
-              <button onClick={guardar} disabled={!!ocupado} className={`${btn} bg-indigo-600 text-white`}>
+              <button onClick={guardar} disabled={ocupado === 'guardar' || ocupado === 'pdf'} className={`${btn} bg-indigo-600 text-white`}>
                 <Save size={14} /> {ocupado === 'guardar' ? 'Guardando…' : guardado ? 'Guardado' : 'Guardar'}
               </button>
               <button onClick={verPdf} disabled={!!ocupado || pendientes.length > 0} className={`${btn} bg-slate-200 dark:bg-white/10`}>Ver PDF</button>
