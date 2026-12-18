@@ -431,3 +431,33 @@ def test_tope_de_tiempo_responde_enseguida(monkeypatch):
     finally:
         loop.run_until_complete(asyncio.sleep(2))
         loop.close()
+
+
+def test_endpoint_pdf_devuelve_un_pdf_y_avisa_si_falta_la_firma(cliente, monkeypatch):
+    """«Armar PDF» de punta a punta, con un paciente inventado y sin servicios externos."""
+    import api_clinica
+    import pedidos
+    import reportes_sesion
+
+    class _Q:
+        def __init__(self, filas): self.filas = filas
+        def select(self, *a, **k): return self
+        def eq(self, *a, **k): return self
+        def execute(self): return type("R", (), {"data": self.filas})()
+
+    class _SB:
+        def table(self, nombre):
+            return _Q([{"id": "p1", "nombre_completo": "Paciente Ejemplo", "dni": "11111111",
+                        "fecha_nacimiento": "1990-01-01"}])
+    monkeypatch.setattr(api_clinica, "supabase", _SB(), raising=False)
+    monkeypatch.setattr(reportes_sesion, "firma_profesional", lambda: {"nombre": "Profesional Ejemplo", "titulo": "Fonoaudiólogo", "matricula": "M.P. 0000"}, raising=False)
+    c, _ = cliente
+    cuerpo = {"tipo": "fin_tratamiento", "destinatario": "orl", "titulo": "Informe de prueba",
+              "destinatario_texto": "Dr. Ejemplo", "fecha": "2026-12-18",
+              "secciones": [{"titulo": "Motivo de consulta", "texto": "Disfonía de tres meses."}]}
+    monkeypatch.setattr(pedidos, "firma_guardada", lambda: b"", raising=False)
+    r = c.post("/api/redaccion-informes/p1/pdf", json={**cuerpo, "firmar": False})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("application/pdf") and r.content.startswith(b"%PDF")
+    r = c.post("/api/redaccion-informes/p1/pdf", json={**cuerpo, "firmar": True})
+    assert r.status_code == 400 and "firma" in r.json()["detail"].lower()

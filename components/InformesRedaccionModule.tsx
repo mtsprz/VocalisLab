@@ -138,6 +138,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const [areasAbiertas, setAreasAbiertas] = useState(true);
   const [relleno, setRelleno] = useState<Record<string, string>>({});
   const [dictMarca, setDictMarca] = useState<string | null>(null);
+  const [pdfListo, setPdfListo] = useState<{ url: string; blob: Blob; de: Informe; firmado: boolean } | null>(null);
   const [msgSec, setMsgSec] = useState<{ i: number; texto: string; ok?: boolean } | null>(null);
   const ultimoAreas = useRef<string>('');
   const infRef = useRef<Informe | null>(null);
@@ -151,7 +152,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
     pedir(`${API}/tipos`).then(setTipos).catch(e => setMsg(e.message));
   }, []);
   const cargarLista = () => pacienteId && pedir(`${API}/${pacienteId}`).then(j => setLista(j.informes || [])).catch(e => setMsg(e.message));
-  useEffect(() => { setInf(null); setHistorial([]); setSugs(null); setAvisos([]); setMsg(''); cargarLista(); }, [pacienteId]);
+  useEffect(() => { setInf(null); setHistorial([]); setSugs(null); setAvisos([]); setMsg(''); setPdfListo(null); cargarLista(); }, [pacienteId]);
 
   if (!pacienteId) {
     return (
@@ -401,22 +402,28 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
     return await r.blob();
   };
   const archivo = () => `${(inf?.titulo || 'informe').replace(/[^\wáéíóúñü ]+/gi, '').trim().replace(/\s+/g, '_')}.pdf`;
-  const verPdf = async () => { const b = await pdf(); if (b) window.open(URL.createObjectURL(b), '_blank'); };
-  const descargar = async () => {
-    const b = await pdf(); if (!b) return;
-    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = archivo(); a.click();
+  /** Arma el PDF y lo deja listo para abrir, descargar o compartir con un toque.
+   *  Abrir una pestaña recién cuando el servidor contesta lo bloquean los navegadores
+   *  (sobre todo en el teléfono), así que cada acción es un toque propio sobre el PDF ya armado. */
+  const armarPdf = async () => {
+    const b = await pdf();
+    if (!b || !inf) return;
+    if (pdfListo) URL.revokeObjectURL(pdfListo.url);
+    setPdfListo({ url: URL.createObjectURL(b), blob: b, de: inf, firmado: firmar });
   };
   const compartir = async () => {
-    const b = await pdf(); if (!b) return;
-    const f = new File([b], archivo(), { type: 'application/pdf' });
+    if (!pdfListo) return;
+    const f = new File([pdfListo.blob], archivo(), { type: 'application/pdf' });
     const nav: any = navigator;
     if (nav.canShare && nav.canShare({ files: [f] })) {
-      try { await nav.share({ files: [f], title: inf?.titulo || 'Informe' }); } catch { /* cancelado */ }
+      try { await nav.share({ files: [f], title: inf?.titulo || 'Informe' }); }
+      catch (e: any) { if (e?.name !== 'AbortError') setMsg('No se pudo compartir desde acá: tocá «Descargar» y mandalo vos.'); }
     } else {
-      setMsg('Este navegador no comparte archivos: lo descargo y lo mandás vos.');
-      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = archivo(); a.click();
+      setMsg('Este navegador no comparte archivos: tocá «Descargar» y mandalo vos.');
     }
   };
+  const pdfVigente = !!pdfListo && pdfListo.de === inf && pdfListo.firmado === firmar;
+  const pantallaGrande = typeof window !== 'undefined' && window.matchMedia?.('(min-width: 768px)').matches;
 
   const pendientes = inf ? marcas(inf.secciones) : [];
   const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-40';
@@ -709,10 +716,29 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
               <button onClick={guardar} disabled={ocupado === 'guardar' || ocupado === 'pdf'} className={`${btn} bg-indigo-600 text-white`}>
                 <Save size={14} /> {ocupado === 'guardar' ? 'Guardando…' : guardado ? 'Guardado' : 'Guardar'}
               </button>
-              <button onClick={verPdf} disabled={!!ocupado || pendientes.length > 0} className={`${btn} bg-slate-200 dark:bg-white/10`}>Ver PDF</button>
-              <button onClick={descargar} disabled={!!ocupado || pendientes.length > 0} className={`${btn} bg-slate-200 dark:bg-white/10`}>Descargar</button>
-              <button onClick={compartir} disabled={!!ocupado || pendientes.length > 0} className={`${btn} bg-slate-200 dark:bg-white/10`}>Compartir</button>
+              <button onClick={armarPdf} disabled={!!ocupado || pendientes.length > 0} className={`${btn} bg-slate-800 text-white dark:bg-white dark:text-slate-900`}>
+                {ocupado === 'pdf' ? 'Armando el PDF…' : pdfVigente ? 'Armar el PDF de nuevo' : 'Armar PDF'}
+              </button>
             </div>
+            {pendientes.length > 0 && (
+              <p className="text-[11px] text-slate-500">El PDF se arma cuando no queda ningún recuadro amarillo.</p>
+            )}
+            {pdfListo && !pdfVigente && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">Cambiaste el informe después de armar el PDF: tocá «Armar PDF» de nuevo.</p>
+            )}
+            {pdfVigente && pdfListo && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 p-2 space-y-2">
+                <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">PDF listo{pdfListo.firmado ? ', con tu firma' : ''}.</p>
+                <div className="flex flex-wrap gap-2">
+                  <a href={pdfListo.url} target="_blank" rel="noopener" className={`${btn} bg-emerald-600 text-white`}>Abrir PDF</a>
+                  <a href={pdfListo.url} download={archivo()} className={`${btn} bg-slate-200 dark:bg-white/10`}>Descargar</a>
+                  <button onClick={compartir} className={`${btn} bg-slate-200 dark:bg-white/10`}>Compartir</button>
+                </div>
+                {pantallaGrande && (
+                  <iframe src={pdfListo.url} title="Vista del informe" className="w-full h-[70vh] rounded-lg border border-slate-200 dark:border-white/10 bg-white" />
+                )}
+              </div>
+            )}
             {msg && <p className="text-xs text-rose-600">{msg}</p>}
           </div>
         </>
