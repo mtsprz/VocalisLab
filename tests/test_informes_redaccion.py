@@ -461,3 +461,40 @@ def test_endpoint_pdf_devuelve_un_pdf_y_avisa_si_falta_la_firma(cliente, monkeyp
     assert r.headers["content-type"].startswith("application/pdf") and r.content.startswith(b"%PDF")
     r = c.post("/api/redaccion-informes/p1/pdf", json={**cuerpo, "firmar": True})
     assert r.status_code == 400 and "firma" in r.json()["detail"].lower()
+
+
+def test_word_editable_igual_al_pdf_y_sin_imagen_de_firma(cliente, monkeypatch):
+    import io
+    import zipfile
+
+    import api_clinica
+    import reportes_sesion
+
+    class _Q:
+        def select(self, *a, **k): return self
+        def eq(self, *a, **k): return self
+        def execute(self): return type("R", (), {"data": [{"id": "p1", "nombre_completo": "Paciente Ejemplo",
+                                                            "dni": "11111111", "fecha_nacimiento": "1990-01-01"}]})()
+    monkeypatch.setattr(api_clinica, "supabase", type("S", (), {"table": lambda self, n: _Q()})(), raising=False)
+    monkeypatch.setattr(reportes_sesion, "firma_profesional",
+                        lambda: {"nombre": "Profesional Ejemplo", "titulo": "Fonoaudiólogo", "matricula": "M.P. 0000"},
+                        raising=False)
+    c, _ = cliente
+    cuerpo = {"titulo": "Informe de prueba", "destinatario_texto": "Dr. Ejemplo & <ORL>", "fecha": "2026-12-18",
+              "secciones": [{"titulo": "Motivo", "texto": "Disfonía de tres meses."},
+                            {"titulo": "Análisis acústico", "texto": "",
+                             "tabla": [["Parámetro", "Inicial"], ["F0", "210 Hz"]]}]}
+    r = c.post("/api/redaccion-informes/p1/docx", json=cuerpo)
+    assert r.status_code == 200, r.text
+    assert "wordprocessingml" in r.headers["content-type"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.testzip() is None
+    xml = z.read("word/document.xml").decode()
+    for t in ("Disfonía de tres meses.", "Dr. Ejemplo &amp; &lt;ORL&gt;", "210 Hz", "M.P. 0000", "Informe de prueba"):
+        assert t in xml
+    assert not [n for n in z.namelist() if n.startswith("word/media")]
+    import xml.dom.minidom
+    xml.dom.minidom.parseString(z.read("word/document.xml"))
+    malo = {**cuerpo, "secciones": [{"titulo": "Motivo", "texto": "Consulta por [completar: motivo]"}]}
+    r = c.post("/api/redaccion-informes/p1/docx", json=malo)
+    assert r.status_code == 400 and "completar" in r.json()["detail"]

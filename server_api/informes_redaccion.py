@@ -1435,6 +1435,148 @@ def pdf_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
     return buf.getvalue()
 
 
+# ─── Versión editable (Word) ─────────────────────────────────────────
+# Se arma con la biblioteca estándar (un .docx es un zip de XML), sin dependencias nuevas.
+# Lleva el mismo contenido y orden que el PDF. La firma digital no va: queda la línea para
+# firmar a mano, así la imagen de la firma no circula en un archivo editable.
+
+def _w_run(texto: str, negrita=False, tam=None, color=None) -> str:
+    props = ""
+    if negrita or tam or color:
+        props = "<w:rPr>" + ("<w:b/>" if negrita else "") + \
+                (f'<w:color w:val="{color}"/>' if color else "") + \
+                (f'<w:sz w:val="{tam}"/><w:szCs w:val="{tam}"/>' if tam else "") + "</w:rPr>"
+    return f'<w:r>{props}<w:t xml:space="preserve">{escape(texto)}</w:t></w:r>'
+
+
+def _w_par(runs: str, alinear=None, antes=0, despues=120, borde_abajo=False) -> str:
+    ppr = f'<w:spacing w:before="{antes}" w:after="{despues}"/>'
+    if alinear:
+        ppr += f'<w:jc w:val="{alinear}"/>'
+    if borde_abajo:
+        ppr = '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="1E3A8A"/></w:pBdr>' + ppr
+    return f"<w:p><w:pPr>{ppr}</w:pPr>{runs}</w:p>"
+
+
+def _w_tabla(filas: list) -> str:
+    n = max(len(f) for f in filas)
+    ancho = 9000
+    cols = [int(ancho * 0.34)] + [int(ancho * 0.66 / (n - 1))] * (n - 1) if n > 1 else [ancho]
+    xml = ['<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' +
+           "".join(f'<w:{b} w:val="single" w:sz="4" w:color="94A3B8"/>'
+                   for b in ("top", "left", "bottom", "right", "insideH", "insideV")) +
+           "</w:tblBorders></w:tblPr><w:tblGrid>" +
+           "".join(f'<w:gridCol w:w="{c}"/>' for c in cols) + "</w:tblGrid>"]
+    for i, fila in enumerate(filas):
+        fila = list(fila) + [""] * (n - len(fila))
+        xml.append("<w:tr>")
+        for j, c in enumerate(fila):
+            sombra = '<w:shd w:val="clear" w:color="auto" w:fill="E0E7FF"/>' if i == 0 else ""
+            xml.append(f'<w:tc><w:tcPr><w:tcW w:w="{cols[j]}" w:type="dxa"/>{sombra}</w:tcPr>' +
+                       _w_par(_w_run(str(c), negrita=i == 0, tam=18), despues=0) + "</w:tc>")
+        xml.append("</w:tr>")
+    xml.append("</w:tbl>")
+    return "".join(xml)
+
+
+def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
+                 profesional: dict, fecha: date = None) -> bytes:
+    import zipfile
+
+    from firma_profesional import limpiar_nombre, limpiar_titulo
+    secciones = limpiar_secciones(secciones)
+    if not any(s["texto"] or s.get("tabla") for s in secciones):
+        raise ValueError("El informe está vacío.")
+    pend = marcas_pendientes(secciones)
+    if pend:
+        raise ValueError("Quedan partes para completar: " + "; ".join(pend[:5]))
+    fecha = fecha or date.today()
+    nombre_prof = limpiar_nombre(profesional.get("nombre"))
+    tit_prof = limpiar_titulo(profesional.get("titulo"))
+    matricula = (profesional.get("matricula") or "").strip()
+    azul = "1E3A8A"
+    cuerpo = [
+        _w_par(_w_run(nombre_prof, negrita=True, tam=26), despues=0),
+        _w_par(_w_run(" · ".join(x for x in (tit_prof, matricula) if x), tam=19, color="475569"),
+               despues=120, borde_abajo=True),
+        _w_par(_w_run(f"La Plata, {fecha.strftime('%d/%m/%Y')}"), alinear="right"),
+    ]
+    if _limpio(destinatario):
+        cuerpo.append(_w_par(_w_run("A: ", negrita=True) + _w_run(_limpio(destinatario)[:200])))
+    datos = _w_run("Paciente: ", negrita=True) + \
+        _w_run(_limpio(paciente.get("nombre_completo") or paciente.get("nombre")))
+    if paciente.get("dni"):
+        datos += _w_run(f" · DNI {paciente['dni']}")
+    e = _edad(paciente.get("fecha_nacimiento"))
+    if e is not None:
+        datos += _w_run(f" · {e} años")
+    cuerpo += [_w_par(datos, despues=240),
+               _w_par(_w_run(_limpio(titulo) or "Informe fonoaudiológico", negrita=True, tam=26),
+                      alinear="center", despues=160)]
+    for sec in secciones:
+        if sec["titulo"]:
+            cuerpo.append(_w_par(_w_run(sec["titulo"], negrita=True, tam=21, color=azul), antes=140, despues=40))
+        for parrafo in [x.strip() for x in sec["texto"].split("\n") if x.strip()]:
+            cuerpo.append(_w_par(_w_run(parrafo), alinear="both"))
+        if sec.get("tabla"):
+            cuerpo += [_w_tabla(sec["tabla"]), _w_par("", despues=60)]
+    cuerpo += [_w_par("", antes=600, despues=0),
+               _w_par(_w_run("______________________________"), alinear="right", despues=0),
+               _w_par(_w_run(nombre_prof, negrita=True, tam=18), alinear="right", despues=0),
+               _w_par(_w_run(tit_prof, tam=17), alinear="right", despues=0),
+               _w_par(_w_run(matricula, tam=17), alinear="right", despues=0)]
+    documento = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>" + "".join(cuerpo) +
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1020" w:right="1247" w:bottom="1020" w:left="1247" w:header="708" w:footer="708" w:gutter="0"/>'
+        "</w:sectPr></w:body></w:document>")
+    estilos = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>'
+        '<w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="es-AR"/></w:rPr></w:rPrDefault>'
+        '<w:pPrDefault><w:pPr><w:spacing w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+        "</w:styles>")
+    tipos = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        "</Types>")
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+        "</Relationships>")
+    doc_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        "</Relationships>")
+    core = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        f"<dc:title>{escape(_limpio(titulo) or 'Informe')}</dc:title><dc:creator>{escape(nombre_prof)}</dc:creator>"
+        "</cp:coreProperties>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", tipos)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", documento)
+        z.writestr("word/_rels/document.xml.rels", doc_rels)
+        z.writestr("word/styles.xml", estilos)
+        z.writestr("docProps/core.xml", core)
+    return buf.getvalue()
+
+
 # ─── Guardado ────────────────────────────────────────────────────────
 
 def _clave(pid: str) -> str:
@@ -1723,3 +1865,25 @@ def generar_pdf(pid: str, inf: Informe):
         raise HTTPException(400, str(e))
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": 'inline; filename="informe.pdf"'})
+
+
+@router.post("/api/redaccion-informes/{pid}/docx")
+def generar_docx(pid: str, inf: Informe):
+    """El mismo informe en Word, para editarlo en Word, Google Docs o el teléfono."""
+    from api_clinica import supabase
+    from reportes_sesion import firma_profesional
+    filas = supabase.table("pacientes").select("id, nombre_completo, dni, fecha_nacimiento") \
+        .eq("id", pid).execute().data or []
+    if not filas:
+        raise HTTPException(404, "Paciente inexistente")
+    try:
+        f = datetime.strptime(inf.fecha[:10], "%Y-%m-%d").date() if inf.fecha else date.today()
+    except ValueError:
+        f = date.today()
+    try:
+        doc = docx_informe(filas[0], inf.titulo, inf.destinatario_texto, inf.secciones, firma_profesional(), f)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return Response(doc, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": 'attachment; filename="informe.docx"'})
+

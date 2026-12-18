@@ -138,7 +138,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const [areasAbiertas, setAreasAbiertas] = useState(true);
   const [relleno, setRelleno] = useState<Record<string, string>>({});
   const [dictMarca, setDictMarca] = useState<string | null>(null);
-  const [pdfListo, setPdfListo] = useState<{ url: string; blob: Blob; de: Informe; firmado: boolean } | null>(null);
+  const [pdfListo, setPdfListo] = useState<{ url: string; blob: Blob; de: Informe; firmado: boolean; word: string } | null>(null);
   const [msgSec, setMsgSec] = useState<{ i: number; texto: string; ok?: boolean } | null>(null);
   const ultimoAreas = useRef<string>('');
   const infRef = useRef<Informe | null>(null);
@@ -408,8 +408,14 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const armarPdf = async () => {
     const b = await pdf();
     if (!b || !inf) return;
-    if (pdfListo) URL.revokeObjectURL(pdfListo.url);
-    setPdfListo({ url: URL.createObjectURL(b), blob: b, de: inf, firmado: firmar });
+    // La misma versión en Word, para editarla en Word, Google Docs o el teléfono.
+    let word = '';
+    try {
+      const r = await fetch(`${API}/${pacienteId}/docx`, json('POST', cuerpo()));
+      if (r.ok) word = URL.createObjectURL(await r.blob());
+    } catch { /* sin Word: el PDF igual queda listo */ }
+    if (pdfListo) { URL.revokeObjectURL(pdfListo.url); if (pdfListo.word) URL.revokeObjectURL(pdfListo.word); }
+    setPdfListo({ url: URL.createObjectURL(b), blob: b, de: inf, firmado: firmar, word });
   };
   const compartir = async () => {
     if (!pdfListo) return;
@@ -733,7 +739,13 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
                   <a href={pdfListo.url} target="_blank" rel="noopener" className={`${btn} bg-emerald-600 text-white`}>Abrir PDF</a>
                   <a href={pdfListo.url} download={archivo()} className={`${btn} bg-slate-200 dark:bg-white/10`}>Descargar</a>
                   <button onClick={compartir} className={`${btn} bg-slate-200 dark:bg-white/10`}>Compartir</button>
+                  {pdfListo.word && (
+                    <a href={pdfListo.word} download={archivo().replace(/\.pdf$/, '.docx')} className={`${btn} bg-sky-600 text-white`}>Word para editar</a>
+                  )}
                 </div>
+                {pdfListo.word && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">El Word tiene el mismo informe para retocarlo en Word, Google Docs o el teléfono. Va sin tu firma digital: lleva la línea para firmarlo a mano.</p>
+                )}
                 {pantallaGrande && (
                   <iframe src={pdfListo.url} title="Vista del informe" className="w-full h-[70vh] rounded-lg border border-slate-200 dark:border-white/10 bg-white" />
                 )}
