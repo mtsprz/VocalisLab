@@ -516,3 +516,26 @@ def test_word_editable_igual_al_pdf_con_o_sin_firma(cliente, monkeypatch):
     malo = {**cuerpo, "secciones": [{"titulo": "Motivo", "texto": "Consulta por [completar: motivo]"}]}
     r = c.post("/api/redaccion-informes/p1/docx", json=malo)
     assert r.status_code == 400 and "completar" in r.json()["detail"]
+
+
+def test_firma_se_recorta_a_la_tinta_y_cruza_la_linea():
+    import io
+    from datetime import date
+
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (600, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(im).line([(100, 100), (300, 200)], fill=(20, 40, 160, 255), width=6)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    png, w, h = IR.firma_recortada(b.getvalue())
+    assert w < 230 and h < 130  # sin el margen vacío
+    blanco = Image.new("RGB", (400, 200), "white")
+    ImageDraw.Draw(blanco).line([(50, 50), (150, 120)], fill="black", width=4)
+    b2 = io.BytesIO()
+    blanco.save(b2, "PNG")
+    assert IR.firma_recortada(b2.getvalue())[1] < 120
+    prof = {"nombre": "Profesional Ejemplo", "titulo": "Fonoaudiólogo", "matricula": "M.P. 0000"}
+    pdf = IR.pdf_informe({"nombre_completo": "Paciente Ejemplo"}, "Prueba", "", [{"titulo": "A", "texto": "Texto."}],
+                         b.getvalue(), prof, date(2026, 12, 18), True)
+    assert pdf.startswith(b"%PDF")
+    assert 0 < IR.FIRMA_CRUZA < 0.5

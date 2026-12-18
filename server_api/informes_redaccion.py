@@ -1331,6 +1331,38 @@ def _edad(fnac):
     return hoy.year - n.year - ((hoy.month, hoy.day) < (n.month, n.day))
 
 
+# Firma montada sobre la línea (pedido de Matías, 18/12/2026): la parte de abajo de la firma
+# cruza la línea, para que no se pueda recortar limpia, y debajo van nombre, título y matrícula.
+FIRMA_ANCHO_MM, FIRMA_ALTO_MM, FIRMA_LINEA_MM = 46, 24, 62
+FIRMA_CRUZA = 0.25  # parte de la altura de la firma que queda por debajo de la línea
+
+
+def firma_recortada(firma_png: bytes) -> tuple:
+    """Recorta el margen vacío de la firma para que la línea cruce la tinta, no el aire.
+    Devuelve (png, ancho_px, alto_px)."""
+    from PIL import Image as PILImage
+    im = PILImage.open(io.BytesIO(firma_png))
+    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+        im = im.convert("RGBA")
+        caja = im.getchannel("A").point(lambda a: 255 if a > 20 else 0).getbbox()
+    else:
+        from PIL import ImageOps
+        im = im.convert("RGB")
+        caja = ImageOps.invert(im.convert("L")).point(lambda v: 255 if v > 40 else 0).getbbox()
+    if caja:
+        x0, y0, x1, y1 = caja
+        m = 4
+        im = im.crop((max(x0 - m, 0), max(y0 - m, 0), min(x1 + m, im.width), min(y1 + m, im.height)))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue(), im.width, im.height
+
+
+def medida_firma(w_px: int, h_px: int) -> float:
+    """Escala (mm por píxel) para que la firma entre en 46 × 24 mm."""
+    return min(FIRMA_ANCHO_MM / max(w_px, 1), FIRMA_ALTO_MM / max(h_px, 1))
+
+
 def pdf_informe(paciente: dict, titulo: str, destinatario: str, secciones: list, firma_png: bytes,
                 profesional: dict, fecha: date = None, firmar: bool = True) -> bytes:
     from reportlab.lib import colors
@@ -1412,23 +1444,43 @@ def pdf_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
             story += [Spacer(1, 1.5 * mm), t, Spacer(1, 1.5 * mm)]
     story.append(Spacer(1, 14 * mm))
 
-    filas = []
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import Flowable
+
+    class _FirmaSobreLinea(Flowable):
+        """La línea de firma y, encima, la firma con su parte de abajo cruzándola."""
+        def __init__(self, png, w, h):
+            super().__init__()
+            self.png, self.w, self.h = png, w, h
+            self.width = FIRMA_LINEA_MM * mm
+            self.linea = h * FIRMA_CRUZA if png else 0
+            self.height = h if png else 22 * mm
+
+        def draw(self):
+            c = self.canv
+            c.setStrokeColor(azul)
+            c.setLineWidth(0.7)
+            c.line(0, self.linea, self.width, self.linea)
+            if self.png:
+                c.drawImage(ImageReader(io.BytesIO(self.png)), (self.width - self.w) / 2, 0,
+                            self.w, self.h, mask="auto")
+
     if firmar:
-        from PIL import Image as PILImage
-        w_px, h_px = PILImage.open(io.BytesIO(firma_png)).size
-        esc = min(46 * mm / max(w_px, 1), 24 * mm / max(h_px, 1))
-        filas.append([Image(io.BytesIO(firma_png), width=w_px * esc, height=h_px * esc)])
+        png, w_px, h_px = firma_recortada(firma_png)
+        esc = medida_firma(w_px, h_px) * mm
+        trazo = _FirmaSobreLinea(png, w_px * esc, h_px * esc)
     else:
-        filas.append([Spacer(1, 22 * mm)])
-    filas += [[Paragraph(escape(nombre_prof), st["sello"])],
-              [Paragraph(escape(tit_prof), st["sello2"])],
-              [Paragraph(escape(matricula), st["sello2"])]]
-    sello = Table(filas, colWidths=[62 * mm], hAlign="RIGHT")
+        trazo = _FirmaSobreLinea(b"", 0, 0)
+    filas = [[trazo],
+             [Paragraph(escape(nombre_prof), st["sello"])],
+             [Paragraph(escape(tit_prof), st["sello2"])],
+             [Paragraph(escape(matricula), st["sello2"])]]
+    sello = Table(filas, colWidths=[FIRMA_LINEA_MM * mm], hAlign="RIGHT")
     sello.setStyle(TableStyle([
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("LINEABOVE", (0, 1), (-1, 1), 0.6, azul),
-        ("BOX", (0, 1), (-1, -1), 0.8, azul),
-        ("TOPPADDING", (0, 1), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 1), (-1, -1), 1.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (0, 0), 0), ("BOTTOMPADDING", (0, 0), (0, 0), 6),
+        ("TOPPADDING", (0, 1), (-1, -1), 1), ("BOTTOMPADDING", (0, 1), (-1, -1), 1),
     ]))
     story.append(KeepTogether([sello]))
     doc.build(story)
@@ -1479,10 +1531,16 @@ def _w_tabla(filas: list) -> str:
     return "".join(xml)
 
 
-def _w_imagen(rid: str, ancho_emu: int, alto_emu: int) -> str:
+def _w_imagen(rid: str, ancho_emu: int, alto_emu: int, x_emu: int, y_emu: int) -> str:
+    """Firma anclada (no en línea con el texto) para que pueda pisar la línea de firma."""
     return (
-        '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
-        f'<wp:extent cx="{ancho_emu}" cy="{alto_emu}"/><wp:docPr id="1" name="Firma"/>'
+        '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+        'relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+        '<wp:simplePos x="0" y="0"/>'
+        f'<wp:positionH relativeFrom="margin"><wp:posOffset>{x_emu}</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="paragraph"><wp:posOffset>{y_emu}</wp:posOffset></wp:positionV>'
+        f'<wp:extent cx="{ancho_emu}" cy="{alto_emu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>'
+        '<wp:wrapNone/><wp:docPr id="1" name="Firma"/><wp:cNvGraphicFramePr/>'
         '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
         '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
         '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
@@ -1490,7 +1548,7 @@ def _w_imagen(rid: str, ancho_emu: int, alto_emu: int) -> str:
         f'<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
         f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{ancho_emu}" cy="{alto_emu}"/></a:xfrm>'
         '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
-        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+        '</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>')
 
 
 def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
@@ -1512,14 +1570,36 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
     tit_prof = limpiar_titulo(profesional.get("titulo"))
     matricula = (profesional.get("matricula") or "").strip()
     azul = "1E3A8A"
+    # Bloque de firma: línea de 62 mm a la derecha (borde de un párrafo de altura fija),
+    # la firma encima con su parte de abajo cruzándola, y debajo nombre, título y matrícula.
+    emu_mm, emu_twip = 36000, 635
+    ancho_texto = 11906 - 2 * 1247
+    linea = int(FIRMA_LINEA_MM * emu_mm / emu_twip)
+    sangria = ancho_texto - linea
+    alto_par = 240  # twips
     if firmar:
-        from PIL import Image as PILImage
-        w_px, h_px = PILImage.open(io.BytesIO(firma_png)).size
-        mm_emu = 36000
-        esc = min(46 * mm_emu / max(w_px, 1), 24 * mm_emu / max(h_px, 1))
-        linea_firma = _w_par(_w_imagen("rId2", int(w_px * esc), int(h_px * esc)), alinear="right", despues=0)
+        firma_png, w_px, h_px = firma_recortada(firma_png)
+        esc = medida_firma(w_px, h_px) * emu_mm
+        fw, fh = int(w_px * esc), int(h_px * esc)
+        x = sangria * emu_twip + (linea * emu_twip - fw) // 2
+        y = alto_par * emu_twip - int(fh * (1 - FIRMA_CRUZA))
+        dibujo = _w_imagen("rId2", fw, fh, x, y)
+        antes = int(fh * (1 - FIRMA_CRUZA) / emu_twip) + 120
+        despues = int(fh * FIRMA_CRUZA / emu_twip) + 200
     else:
-        linea_firma = _w_par(_w_run("______________________________"), alinear="right", despues=0)
+        dibujo, antes, despues = "", 1100, 60
+    bloque_firma = [
+        _w_par("", antes=antes, despues=0),
+        f'<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="0" w:color="1E3A8A"/></w:pBdr>'
+        f'<w:spacing w:before="0" w:after="0" w:line="{alto_par}" w:lineRule="exact"/>'
+        f'<w:ind w:left="{sangria}"/></w:pPr>{dibujo}</w:p>',
+        f'<w:p><w:pPr><w:spacing w:before="{despues}" w:after="0"/><w:ind w:left="{sangria}"/><w:jc w:val="center"/></w:pPr>'
+        f'{_w_run(nombre_prof, negrita=True, tam=18)}</w:p>',
+        f'<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:ind w:left="{sangria}"/><w:jc w:val="center"/></w:pPr>'
+        f'{_w_run(tit_prof, tam=17)}</w:p>',
+        f'<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:ind w:left="{sangria}"/><w:jc w:val="center"/></w:pPr>'
+        f'{_w_run(matricula, tam=17)}</w:p>',
+    ]
     cuerpo = [
         _w_par(_w_run(nombre_prof, negrita=True, tam=26), despues=0),
         _w_par(_w_run(" · ".join(x for x in (tit_prof, matricula) if x), tam=19, color="475569"),
@@ -1545,11 +1625,7 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
             cuerpo.append(_w_par(_w_run(parrafo), alinear="both"))
         if sec.get("tabla"):
             cuerpo += [_w_tabla(sec["tabla"]), _w_par("", despues=60)]
-    cuerpo += [_w_par("", antes=600 if not firmar else 240, despues=0),
-               linea_firma,
-               _w_par(_w_run(nombre_prof, negrita=True, tam=18), alinear="right", despues=0),
-               _w_par(_w_run(tit_prof, tam=17), alinear="right", despues=0),
-               _w_par(_w_run(matricula, tam=17), alinear="right", despues=0)]
+    cuerpo += bloque_firma
     documento = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
