@@ -411,7 +411,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
     // La misma versión en Word, para editarla en Word, Google Docs o el teléfono.
     let word = '';
     try {
-      const r = await fetch(`${API}/${pacienteId}/docx`, json('POST', cuerpo()));
+      const r = await fetch(`${API}/${pacienteId}/docx`, json('POST', { ...cuerpo(), firmar }));
       if (r.ok) word = URL.createObjectURL(await r.blob());
     } catch { /* sin Word: el PDF igual queda listo */ }
     if (pdfListo) { URL.revokeObjectURL(pdfListo.url); if (pdfListo.word) URL.revokeObjectURL(pdfListo.word); }
@@ -744,7 +744,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
                   )}
                 </div>
                 {pdfListo.word && (
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300">El Word tiene el mismo informe para retocarlo en Word, Google Docs o el teléfono. Va sin tu firma digital: lleva la línea para firmarlo a mano.</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">El Word tiene el mismo informe para retocarlo en Word, Google Docs o el teléfono{pdfListo.firmado ? ', con tu firma digital' : ', con la línea para firmarlo a mano'}.</p>
                 )}
                 {pantallaGrande && (
                   <iframe src={pdfListo.url} title="Vista del informe" className="w-full h-[70vh] rounded-lg border border-slate-200 dark:border-white/10 bg-white" />

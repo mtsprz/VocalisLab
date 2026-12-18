@@ -463,7 +463,7 @@ def test_endpoint_pdf_devuelve_un_pdf_y_avisa_si_falta_la_firma(cliente, monkeyp
     assert r.status_code == 400 and "firma" in r.json()["detail"].lower()
 
 
-def test_word_editable_igual_al_pdf_y_sin_imagen_de_firma(cliente, monkeypatch):
+def test_word_editable_igual_al_pdf_con_o_sin_firma(cliente, monkeypatch):
     import io
     import zipfile
 
@@ -479,8 +479,15 @@ def test_word_editable_igual_al_pdf_y_sin_imagen_de_firma(cliente, monkeypatch):
     monkeypatch.setattr(reportes_sesion, "firma_profesional",
                         lambda: {"nombre": "Profesional Ejemplo", "titulo": "Fonoaudiólogo", "matricula": "M.P. 0000"},
                         raising=False)
+    import pedidos
+    from PIL import Image
+    png = io.BytesIO()
+    Image.new("RGBA", (200, 80), (0, 0, 0, 0)).save(png, "PNG")
+    firma = {"png": b""}
+    monkeypatch.setattr(pedidos, "firma_guardada", lambda: firma["png"], raising=False)
     c, _ = cliente
     cuerpo = {"titulo": "Informe de prueba", "destinatario_texto": "Dr. Ejemplo & <ORL>", "fecha": "2026-12-18",
+              "firmar": False,
               "secciones": [{"titulo": "Motivo", "texto": "Disfonía de tres meses."},
                             {"titulo": "Análisis acústico", "texto": "",
                              "tabla": [["Parámetro", "Inicial"], ["F0", "210 Hz"]]}]}
@@ -494,6 +501,17 @@ def test_word_editable_igual_al_pdf_y_sin_imagen_de_firma(cliente, monkeypatch):
         assert t in xml
     assert not [n for n in z.namelist() if n.startswith("word/media")]
     import xml.dom.minidom
+    xml.dom.minidom.parseString(z.read("word/document.xml"))
+    # Con «Con mi firma»: falta la firma → aviso; cargada → va dentro del Word.
+    r = c.post("/api/redaccion-informes/p1/docx", json={**cuerpo, "firmar": True})
+    assert r.status_code == 400 and "firma" in r.json()["detail"].lower()
+    firma["png"] = png.getvalue()
+    r = c.post("/api/redaccion-informes/p1/docx", json={**cuerpo, "firmar": True})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.read("word/media/firma.png") == png.getvalue()
+    assert 'r:embed="rId2"' in z.read("word/document.xml").decode()
+    assert "media/firma.png" in z.read("word/_rels/document.xml.rels").decode()
     xml.dom.minidom.parseString(z.read("word/document.xml"))
     malo = {**cuerpo, "secciones": [{"titulo": "Motivo", "texto": "Consulta por [completar: motivo]"}]}
     r = c.post("/api/redaccion-informes/p1/docx", json=malo)

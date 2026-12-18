@@ -1437,8 +1437,8 @@ def pdf_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
 
 # ─── Versión editable (Word) ─────────────────────────────────────────
 # Se arma con la biblioteca estándar (un .docx es un zip de XML), sin dependencias nuevas.
-# Lleva el mismo contenido y orden que el PDF. La firma digital no va: queda la línea para
-# firmar a mano, así la imagen de la firma no circula en un archivo editable.
+# Lleva el mismo contenido y orden que el PDF. Con «Con mi firma» marcado lleva la firma
+# digital (lo pidió Matías el 18/12/2026); sin marcar, queda la línea para firmar a mano.
 
 def _w_run(texto: str, negrita=False, tam=None, color=None) -> str:
     props = ""
@@ -1479,8 +1479,22 @@ def _w_tabla(filas: list) -> str:
     return "".join(xml)
 
 
+def _w_imagen(rid: str, ancho_emu: int, alto_emu: int) -> str:
+    return (
+        '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+        f'<wp:extent cx="{ancho_emu}" cy="{alto_emu}"/><wp:docPr id="1" name="Firma"/>'
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:nvPicPr><pic:cNvPr id="1" name="firma.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+        f'<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{ancho_emu}" cy="{alto_emu}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+
+
 def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list,
-                 profesional: dict, fecha: date = None) -> bytes:
+                 profesional: dict, fecha: date = None, firma_png: bytes = b"", firmar: bool = False) -> bytes:
     import zipfile
 
     from firma_profesional import limpiar_nombre, limpiar_titulo
@@ -1490,11 +1504,22 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
     pend = marcas_pendientes(secciones)
     if pend:
         raise ValueError("Quedan partes para completar: " + "; ".join(pend[:5]))
+    if firmar and not firma_png:
+        raise ValueError("Falta tu firma: cargala una vez en «Pedido firmado» de la ficha, "
+                         "o armá el informe sin firma digital para firmarlo a mano.")
     fecha = fecha or date.today()
     nombre_prof = limpiar_nombre(profesional.get("nombre"))
     tit_prof = limpiar_titulo(profesional.get("titulo"))
     matricula = (profesional.get("matricula") or "").strip()
     azul = "1E3A8A"
+    if firmar:
+        from PIL import Image as PILImage
+        w_px, h_px = PILImage.open(io.BytesIO(firma_png)).size
+        mm_emu = 36000
+        esc = min(46 * mm_emu / max(w_px, 1), 24 * mm_emu / max(h_px, 1))
+        linea_firma = _w_par(_w_imagen("rId2", int(w_px * esc), int(h_px * esc)), alinear="right", despues=0)
+    else:
+        linea_firma = _w_par(_w_run("______________________________"), alinear="right", despues=0)
     cuerpo = [
         _w_par(_w_run(nombre_prof, negrita=True, tam=26), despues=0),
         _w_par(_w_run(" · ".join(x for x in (tit_prof, matricula) if x), tam=19, color="475569"),
@@ -1520,14 +1545,16 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
             cuerpo.append(_w_par(_w_run(parrafo), alinear="both"))
         if sec.get("tabla"):
             cuerpo += [_w_tabla(sec["tabla"]), _w_par("", despues=60)]
-    cuerpo += [_w_par("", antes=600, despues=0),
-               _w_par(_w_run("______________________________"), alinear="right", despues=0),
+    cuerpo += [_w_par("", antes=600 if not firmar else 240, despues=0),
+               linea_firma,
                _w_par(_w_run(nombre_prof, negrita=True, tam=18), alinear="right", despues=0),
                _w_par(_w_run(tit_prof, tam=17), alinear="right", despues=0),
                _w_par(_w_run(matricula, tam=17), alinear="right", despues=0)]
     documento = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
         "<w:body>" + "".join(cuerpo) +
         '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
         '<w:pgMar w:top="1020" w:right="1247" w:bottom="1020" w:left="1247" w:header="708" w:footer="708" w:gutter="0"/>'
@@ -1545,6 +1572,7 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="png" ContentType="image/png"/>'
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
         '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
         '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -1558,7 +1586,9 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
     doc_rels = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+        ('<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+         'Target="media/firma.png"/>' if firmar else "") +
         "</Relationships>")
     core = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1574,6 +1604,8 @@ def docx_informe(paciente: dict, titulo: str, destinatario: str, secciones: list
         z.writestr("word/_rels/document.xml.rels", doc_rels)
         z.writestr("word/styles.xml", estilos)
         z.writestr("docProps/core.xml", core)
+        if firmar:
+            z.writestr("word/media/firma.png", firma_png)
     return buf.getvalue()
 
 
@@ -1871,6 +1903,7 @@ def generar_pdf(pid: str, inf: Informe):
 def generar_docx(pid: str, inf: Informe):
     """El mismo informe en Word, para editarlo en Word, Google Docs o el teléfono."""
     from api_clinica import supabase
+    from pedidos import firma_guardada
     from reportes_sesion import firma_profesional
     filas = supabase.table("pacientes").select("id, nombre_completo, dni, fecha_nacimiento") \
         .eq("id", pid).execute().data or []
@@ -1881,7 +1914,8 @@ def generar_docx(pid: str, inf: Informe):
     except ValueError:
         f = date.today()
     try:
-        doc = docx_informe(filas[0], inf.titulo, inf.destinatario_texto, inf.secciones, firma_profesional(), f)
+        doc = docx_informe(filas[0], inf.titulo, inf.destinatario_texto, inf.secciones, firma_profesional(), f,
+                           firma_guardada() if inf.firmar else b"", inf.firmar)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return Response(doc, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
