@@ -31,6 +31,7 @@ Cómo arma un informe:
 - POST   /api/redaccion-informes/{pid}/borrador         {tipo, destinatario}
 - POST   /api/redaccion-informes/{pid}/ia/redactar      informe actual + instrucción → secciones
 - POST   /api/redaccion-informes/{pid}/ia/seccion       una sección + instrucción o dictado → texto
+- POST   /api/redaccion-informes/{pid}/ia/marca         completa SOLO una marca con datos de la ficha
 - POST   /api/redaccion-informes/{pid}/revisar          sugerencias (reglas fijas + IA)
 - PUT    /api/redaccion-informes/{pid}/{iid}            guarda (iid = "nuevo" crea)
 - DELETE /api/redaccion-informes/{pid}/{iid}
@@ -655,7 +656,32 @@ def sesiones_tratamiento(trat: dict) -> int:
                and not x.get("es_evaluacion") and x.get("condicion") == "asistió")
 
 
-def _tratamiento(trat: dict, fonoar: bool) -> str:
+def _textos(v, n=8) -> list:
+    """Lista de textos cortos desde una lista de str o dicts, o un str."""
+    if isinstance(v, str):
+        v = [x for x in re.split(r"[\n;]+", v) if x.strip()]
+    out = []
+    for x in (v or [])[:n]:
+        if isinstance(x, dict):
+            x = x.get("name") or x.get("nombre") or x.get("objetivo") or x.get("descripcion") or x.get("texto") or x.get("id")
+        x = _limpio(x)
+        if x:
+            out.append(x)
+    return out
+
+
+def plan_vigente(datos: dict) -> dict:
+    """Ejercicios, objetivos y diagnóstico funcional del último plan del Motor Terapéutico."""
+    rec = ((datos or {}).get("plan_vigente") or {}).get("recomendacion") or {}
+    if not isinstance(rec, dict):
+        return {}
+    out = {"ejercicios": _textos(rec.get("ejercicios_recomendados"), 10),
+           "objetivos": _textos(rec.get("objetivos_terapeuticos"), 6),
+           "diagnostico_funcional": _limpio(rec.get("diagnostico_funcional_fonoaudiologico"))[:400]}
+    return {k: v for k, v in out.items() if v}
+
+
+def _tratamiento(trat: dict, fonoar: bool, plan_t: dict = None) -> str:
     act = (trat or {}).get("actual") or {}
     partes = []
     if act.get("evaluacion_fecha"):
@@ -674,9 +700,16 @@ def _tratamiento(trat: dict, fonoar: bool) -> str:
         if act.get("faltas"):
             txt += f" ({act['faltas']} {'ausencia' if act['faltas'] == 1 else 'ausencias'})"
         partes.append(txt + ".")
+    plan_t = plan_t or {}
     if fonoar:
-        partes.append("Se trabajó con el cuadernillo terapéutico vocal y ejercicios de tracto vocal "
-                      "semiocluido. [revisar: ejercicios y objetivos trabajados]")
+        partes.append("Se trabajó con el cuadernillo terapéutico vocal y ejercicios de tracto vocal semiocluido.")
+    if plan_t.get("objetivos"):
+        partes.append("Objetivos planteados en el plan terapéutico: " + "; ".join(plan_t["objetivos"]) + ".")
+    if plan_t.get("ejercicios"):
+        partes.append("Ejercicios indicados en el plan terapéutico: " + ", ".join(plan_t["ejercicios"])
+                      + ". [revisar: ¿se trabajaron todos? Sacá los que no]")
+    elif fonoar:
+        partes.append("[revisar: ¿qué ejercicios y objetivos se trabajaron?]")
     else:
         partes.append("[completar: abordaje y ejercicios trabajados]")
     return " ".join(partes)
@@ -776,7 +809,7 @@ def borrador(tipo: str, destinatario: str, datos: dict, trat: dict = None, areas
         "antecedentes": lambda: _antecedentes(p, an),
         "hallazgos": lambda: _hallazgos(datos),
         "impresion": lambda: _patrones(datos),
-        "tratamiento": lambda: _tratamiento(trat, fonoar),
+        "tratamiento": lambda: _tratamiento(trat, fonoar, plan_vigente(datos)),
         "evolucion": lambda: _evolucion(datos, reg),
         "comparacion": lambda: "",
         "areas": lambda: texto_areas(elegidas, reg, sexo, areas_tipo, propios),
@@ -898,6 +931,10 @@ def caso_anonimo(datos: dict, trat: dict = None) -> dict:
                                                "evaluacion_fecha", "inicio_tratamiento_fecha") if act.get(k)},
         "hallazgos": [{k: h.get(k) for k in ("area", "parametro", "valor", "unidad", "fecha", "lectura", "nivel")}
                       for h in (lectura.get("hallazgos") or [])],
+        "plan_terapeutico": {k: (s.tapar(v) if isinstance(v, str) else [s.tapar(x) for x in v])
+                             for k, v in plan_vigente(datos).items()},
+        "observaciones_de_evaluaciones": [{"fecha": _fecha(e.get("fecha")), "observaciones": s.tapar(str(e.get("observaciones"))[:400])}
+                                          for e in (datos.get("evaluaciones") or []) if str(e.get("observaciones") or "").strip()][-4:],
         "notas_de_sesiones": [{"fecha": _fecha(n.get("fecha_hora")), "nota": s.tapar(str(n.get("notas") or "")[:500])}
                               for n in reversed((datos.get("notas_turnos") or [])[:20])
                               if str(n.get("notas") or "").strip()],
@@ -991,9 +1028,14 @@ REGLAS_IA = (
     "Reglas que no se rompen:\n"
     "1. Usá SOLO los datos del CASO y lo que ya está escrito en el informe. No inventes valores, fechas, "
     "estudios, diagnósticos, ejercicios, cantidades de sesiones ni frecuencias.\n"
-    "2. Copiá cada número exactamente como está (con coma decimal). Si no tenés un dato, escribí una marca "
-    "«[completar: qué falta]». Mantené las marcas [completar…], [revisar…] y [elegir…] que ya estén, salvo que "
-    "el CASO traiga el dato exacto que piden.\n"
+    "2. Copiá cada número exactamente como está (con coma decimal). Si falta un dato o dudás, NO completes "
+    "con suposiciones: dejá una marca con una pregunta concreta para el profesional, por ejemplo "
+    "«[completar: ¿qué ejercicios se trabajaron en las sesiones?]».\n"
+    "2b. Las marcas [completar…] y [elegir…] son huecos: reemplazalas por texto SOLO si el CASO trae datos que "
+    "lo sostienen (la lectura de la evolución sale de comparacion_inicial_ultima, hallazgos y notas_de_sesiones; "
+    "el abordaje y los ejercicios, de notas_de_sesiones y plan_terapeutico, aclarando que el plan es lo indicado "
+    "y las notas lo trabajado). Si el CASO no alcanza, dejá la marca como pregunta. Las marcas [revisar…] dejalas "
+    "tal cual: las confirma el profesional.\n"
     "3. A la persona atendida nombrala solo como [paciente] (o «el paciente» / «la paciente» según el sexo). "
     "No escribas nombres propios de personas. Dejá igual cualquier marcador entre corchetes como [dni1] o [tel1].\n"
     "4. No pongas saludo final ni firma (la firma la agrega el sistema). No uses «Lic.» ni «especialista».\n"
@@ -1095,6 +1137,55 @@ def ia_seccion(seccion: dict, datos: dict, trat: dict = None, tipo: str = "libre
     texto, ajenos = marcar_ajenos(seud.reponer(nuevo), numeros_permitidos(caso, actual, dict_t, instruccion, trat or {}))
     avisos = [f"Marqué para revisar {', '.join(ajenos[:4])}: no está en la ficha ni en lo que dictaste."] if ajenos else []
     return {"texto": texto[:MAX_TEXTO], "avisos": avisos}
+
+
+def ia_marca(seccion: dict, marca: str, datos: dict, trat: dict = None, tipo: str = "libre",
+             destinatario: str = "orl") -> dict:
+    """Completa SOLO una marca «[completar…]» o «[elegir…]» con lo que la ficha sostiene.
+
+    El reemplazo lo hace el servidor dentro del texto, así la IA no puede tocar el resto
+    de la sección. Si la ficha no alcanza, no se escribe nada y vuelve una pregunta.
+    """
+    texto = str(seccion.get("texto") or "")
+    marca = str(marca or "")
+    if not MARCA.fullmatch(marca.strip()) or marca not in texto:
+        raise ValueError("Esa marca ya no está en la sección.")
+    if marca.strip().lower().startswith("[revisar"):
+        raise ValueError("Esa marca es para que la revises vos: tocá «Lo revisé, está bien» o corregí el texto.")
+    p = datos.get("paciente") or {}
+    seud = Seudonimos(p)
+    caso = caso_anonimo(datos, trat)
+    actual = seud.tapar(texto)
+    prompt = (REGLAS_IA + _contexto_informe(tipo, destinatario) +
+              f"Sección: {seccion.get('titulo') or 'Texto'}\n"
+              "Tarea: escribí SOLO el texto que va en lugar de esta marca: " + seud.tapar(marca) + "\n"
+              "Tiene que leerse bien en el lugar de la marca dentro del TEXTO ACTUAL. Usá únicamente datos que "
+              "estén en el CASO (notas_de_sesiones, evaluaciones, comparacion_inicial_ultima, hallazgos, "
+              "plan_terapeutico). Nada de generalidades ni de cosas que se suponen habituales. Si el CASO no "
+              "alcanza para escribirlo con seguridad, devolvé completo=false y en «pregunta» una pregunta "
+              "concreta para el profesional.\n"
+              "Respondé SOLO JSON: {\"completo\": true|false, \"texto\": \"...\", \"fuentes\": \"qué datos del CASO usaste\", "
+              "\"pregunta\": \"...\"}\n\nCASO:\n" + json.dumps(caso, ensure_ascii=False, default=str) +
+              "\n\nTEXTO ACTUAL DE LA SECCIÓN:\n" + actual)
+    data = _llm_json(prompt, max_tokens=1500) or {}
+    nuevo = re.sub(r"\s+", " ", str(data.get("texto") or "")).strip().rstrip(".")
+    if not data.get("completo") or not nuevo or MARCA.search(nuevo):
+        pregunta = _limpio(seud.reponer(str(data.get("pregunta") or "")))[:300]
+        return {"completo": False, "texto": texto,
+                "motivo": ("En la ficha no hay datos suficientes para escribir esto sin suponer. "
+                           + (f"Pregunta: {pregunta}? " if pregunta and not pregunta.endswith("?") else
+                              (f"Pregunta: {pregunta} " if pregunta else ""))
+                           + "Escribilo o dictalo vos en el recuadro amarillo.").strip(),
+                "avisos": []}
+    nuevo = seud.reponer(nuevo)
+    nuevo, ajenos = marcar_ajenos(nuevo, numeros_permitidos(caso, actual, trat or {}))
+    k = texto.index(marca)
+    final = texto[:k] + nuevo + texto[k + len(marca):]
+    final = re.sub(r"[ \t]{2,}", " ", final)
+    final = re.sub(r" +([.,;:])", r"\1", final).strip()
+    avisos = [f"Marqué para revisar {', '.join(ajenos[:4])}: no está en la ficha."] if ajenos else []
+    return {"completo": True, "texto": final[:MAX_TEXTO], "avisos": avisos,
+            "fuentes": _limpio(data.get("fuentes"))[:300]}
 
 
 # ─── Revisión: reglas fijas + sugerencias de la IA ───────────────────
@@ -1413,6 +1504,13 @@ class PedidoSeccion(BaseModel):
     dictado: str = ""
 
 
+class PedidoMarca(BaseModel):
+    tipo: str = "libre"
+    destinatario: str = "orl"
+    seccion: dict = {}
+    marca: str = ""
+
+
 class PedidoRevision(BaseModel):
     informe: Informe
     con_ia: bool = True
@@ -1532,6 +1630,20 @@ async def seccion_ia(pid: str, pedido: PedidoSeccion):
     except Exception as e:
         print(f"[informes_redaccion] IA sección: {e}")
         raise HTTPException(503, "La IA no respondió ahora. La sección quedó como estaba; probá de nuevo en un rato.")
+
+
+@router.post("/api/redaccion-informes/{pid}/ia/marca")
+async def marca_ia(pid: str, pedido: PedidoMarca):
+    import asyncio
+    datos, trat = await _datos(pid)
+    try:
+        return await asyncio.to_thread(ia_marca, pedido.seccion or {}, pedido.marca, datos, trat,
+                                       pedido.tipo, pedido.destinatario)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        print(f"[informes_redaccion] IA marca: {e}")
+        raise HTTPException(503, "La IA no respondió ahora. Escribilo o dictalo vos en el recuadro amarillo, o probá de nuevo en un rato.")
 
 
 @router.post("/api/redaccion-informes/{pid}/revisar")

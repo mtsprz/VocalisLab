@@ -319,3 +319,78 @@ def test_revisar_avisa_si_el_pronostico_escrito_no_coincide_con_las_areas():
     assert len(sug) == 1 and "favorable" in sug[0]["propuesta"].lower()
     # Las marcas pendientes no traen propuesta (no se aceptan solas).
     assert all(x["propuesta"] is None for x in IR.revisar_reglas(inf, d, TRAT) if x["tipo"] == "pendiente")
+
+
+# ─── Marcas: cada una se completa en su lugar, sin suponer ───────────
+
+PLAN = {"recomendacion": {"diagnostico_funcional_fonoaudiologico": "Disfonía funcional por hiperfunción",
+                          "objetivos_terapeuticos": ["Reducir el esfuerzo fonatorio", "Mejorar la coordinación fonorrespiratoria"],
+                          "ejercicios_recomendados": [{"name": "Sorbete en agua", "id": "e1"}, {"name": "Vibrantes labiales", "id": "e2"}]}}
+
+
+def test_tratamiento_usa_el_plan_como_indicado_y_pide_confirmar():
+    d = _datos(plan_vigente=PLAN)
+    inf = IR.borrador("fin_tratamiento", "orl", d, TRAT)
+    t = next(s["texto"] for s in inf["secciones"] if s["clave"] == "tratamiento")
+    assert "Ejercicios indicados en el plan terapéutico: Sorbete en agua, Vibrantes labiales" in t
+    assert "[revisar:" in t and "[completar: abordaje" not in t
+    caso = IR.caso_anonimo(d, TRAT)
+    assert caso["plan_terapeutico"]["ejercicios"] == ["Sorbete en agua", "Vibrantes labiales"]
+    assert NOMBRE not in json.dumps(caso, ensure_ascii=False)
+
+
+def test_marca_se_completa_solo_en_su_lugar(monkeypatch):
+    d = _datos()
+    sec = {"clave": "evolucion", "titulo": "Evolución",
+           "texto": "El VHI-10 bajó de 22 a 8. [completar: lectura clínica de la evolución] Sigue en controles."}
+    vistos = []
+
+    def falso(prompt, max_tokens=1500):
+        vistos.append(prompt)
+        return {"completo": True, "texto": "Mejoría de la calidad vocal con menor esfuerzo, según la nota del 01/10/2026",
+                "fuentes": "comparación y notas"}
+    monkeypatch.setattr(IR, "_llm_json", falso)
+    r = IR.ia_marca(sec, "[completar: lectura clínica de la evolución]", d, TRAT, "fin_tratamiento", "orl")
+    assert r["completo"]
+    assert r["texto"].startswith("El VHI-10 bajó de 22 a 8. Mejoría de la calidad vocal")
+    assert r["texto"].endswith("Sigue en controles.")
+    assert "[completar" not in r["texto"]
+    _no_identifica(vistos[0])
+
+
+def test_marca_sin_datos_no_se_completa_y_pregunta(monkeypatch):
+    sec = {"clave": "tratamiento", "titulo": "Tratamiento", "texto": "[completar: abordaje y ejercicios trabajados]"}
+    monkeypatch.setattr(IR, "_llm_json", lambda p, max_tokens=1500: {
+        "completo": False, "texto": "", "pregunta": "¿Qué ejercicios trabajaron en las sesiones"})
+    r = IR.ia_marca(sec, sec["texto"], _datos(notas_turnos=[]), TRAT)
+    assert not r["completo"] and r["texto"] == sec["texto"]
+    assert "¿Qué ejercicios trabajaron en las sesiones?" in r["motivo"]
+    # Si la IA dice «completo» pero deja otra marca o nada, tampoco se toma.
+    monkeypatch.setattr(IR, "_llm_json", lambda p, max_tokens=1500: {"completo": True, "texto": "[completar: x]"})
+    assert not IR.ia_marca(sec, sec["texto"], _datos(), TRAT)["completo"]
+
+
+def test_marca_con_numero_inventado_queda_para_revisar(monkeypatch):
+    sec = {"clave": "evolucion", "titulo": "Evolución", "texto": "Texto. [completar: lectura]"}
+    monkeypatch.setattr(IR, "_llm_json", lambda p, max_tokens=1500: {"completo": True, "texto": "Mejoró un 47 por ciento"})
+    r = IR.ia_marca(sec, "[completar: lectura]", _datos(), TRAT)
+    assert "47 [revisar:" in r["texto"] and r["avisos"]
+
+
+def test_marca_revisar_o_ausente_se_rechaza():
+    sec = {"texto": "Hacer reposo. [revisar]"}
+    with pytest.raises(ValueError):
+        IR.ia_marca(sec, "[revisar]", _datos(), TRAT)
+    with pytest.raises(ValueError):
+        IR.ia_marca(sec, "[completar: otra]", _datos(), TRAT)
+
+
+def test_endpoint_marca(cliente, monkeypatch):
+    cliente, _ = cliente
+    monkeypatch.setattr(IR, "_llm_json", lambda p, max_tokens=1500: (_ for _ in ()).throw(RuntimeError("x")))
+    r = cliente.post("/api/redaccion-informes/p1/ia/marca",
+                     json={"seccion": {"texto": "a [completar: b]"}, "marca": "[completar: b]"})
+    assert r.status_code == 503
+    r = cliente.post("/api/redaccion-informes/p1/ia/marca",
+                     json={"seccion": {"texto": "a [revisar]"}, "marca": "[revisar]"})
+    assert r.status_code == 400

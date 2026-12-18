@@ -40,7 +40,20 @@ const json = (metodo: string, body: any): RequestInit => ({
 const areasDict = (areas: AreaItem[]) =>
   Object.fromEntries(areas.filter(a => a.elegido).map(a => [a.clave, a.elegido]));
 const marcas = (secciones: Seccion[]) =>
-  secciones.flatMap(s => (s.texto.match(MARCA) || []).map(m => ({ titulo: s.titulo || 'Inicio', marca: m })));
+  secciones.flatMap((s, i) => (s.texto.match(MARCA) || []).map(m => ({ i, titulo: s.titulo || 'Inicio', marca: m })));
+
+/** «[completar: ¿qué ejercicios…?]» → { tipo: 'completar', que: '¿qué ejercicios…?' } */
+const leerMarca = (m: string) => {
+  const r = /^\[(completar|revisar|elegir)\s*:?\s*([^\]]*)\]$/i.exec(m.trim());
+  return { tipo: (r?.[1] || 'completar').toLowerCase(), que: (r?.[2] || '').trim() };
+};
+/** Reemplaza la primera aparición exacta de la marca y acomoda los espacios que quedan. */
+const ponerEnMarca = (texto: string, marca: string, valor: string) => {
+  const k = texto.indexOf(marca);
+  if (k < 0) return texto;
+  const nuevo = texto.slice(0, k) + valor + texto.slice(k + marca.length);
+  return nuevo.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:])/g, '$1').replace(/[ \t]+\n/g, '\n').trim();
+};
 
 function useDictado() {
   const [escuchando, setEscuchando] = useState(false);
@@ -107,6 +120,8 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
   const [editando, setEditando] = useState<{ area: string; pron: string; texto: string } | null>(null);
   const [firmar, setFirmar] = useState(true);
   const [areasAbiertas, setAreasAbiertas] = useState(true);
+  const [relleno, setRelleno] = useState<Record<string, string>>({});
+  const [dictMarca, setDictMarca] = useState<string | null>(null);
   const ultimoAreas = useRef<string>('');
   const dict = useDictado();
 
@@ -246,6 +261,51 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
     if (!t) return;
     setSeccion(i, { texto: /^\s*\[(completar|elegir)[^\]]*\]\s*$/i.test(actual) || !actual.trim() ? t : `${actual}\n${t}` }, true);
     setDictandoEn(null); dict.setTexto('');
+  };
+
+  const ponerValor = (i: number, marca: string, valor: string, clave: string) => {
+    if (!inf) return;
+    const v = valor.trim().replace(/\.$/, '');
+    if (!v) return;
+    setSeccion(i, { texto: ponerEnMarca(inf.secciones[i].texto, marca, v) }, true);
+    setRelleno(r => { const c = { ...r }; delete c[clave]; return c; });
+  };
+  const marcaRevisada = (i: number, marca: string) => {
+    if (!inf) return;
+    setSeccion(i, { texto: ponerEnMarca(inf.secciones[i].texto, marca, '') }, true);
+  };
+  const dictarMarca = (clave: string) => {
+    if (dictMarca === clave) {
+      dict.parar();
+      const t = dict.texto.trim();
+      if (t) setRelleno(r => ({ ...r, [clave]: r[clave] ? `${r[clave]} ${t}` : t }));
+      dict.setTexto(''); setDictMarca(null);
+      return;
+    }
+    if (!dict.empezar()) { setMsg('Este navegador no permite dictar. Probá con Chrome en el teléfono o la compu.'); return; }
+    setDictMarca(clave);
+  };
+  /** La IA completa SOLO esa marca con lo que haya en la ficha; si no hay datos, la deja como pregunta. */
+  const iaMarca = async (i: number, marca: string) => {
+    if (!inf) return;
+    setOcupado(`marca${i}`); setMsg('');
+    try {
+      const r = await pedir(`${API}/${pacienteId}/ia/marca`, json('POST', {
+        tipo: inf.tipo, destinatario: inf.destinatario, seccion: inf.secciones[i], marca,
+      }));
+      if (r.completo) {
+        setSeccion(i, { texto: r.texto }, true);
+        setMsg('');
+      } else {
+        setMsg(r.motivo || 'En la ficha no hay datos para completar esto: escribilo o dictalo vos.');
+      }
+      if (r.avisos?.length) setAvisos(r.avisos);
+    } catch (e: any) { setMsg(e.message); }
+    setOcupado('');
+  };
+  const irASeccion = (i: number) => {
+    const el = document.getElementById(`seccion-${i}`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   };
 
   const revisar = async () => {
@@ -482,7 +542,7 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
           </div>
 
           {inf.secciones.map((s, i) => (
-            <div key={`${s.clave}-${i}`} className={caja}>
+            <div key={`${s.clave}-${i}`} id={`seccion-${i}`} className={caja}>
               <div className="flex items-center gap-2">
                 <input value={s.titulo} onChange={e => setSeccion(i, { titulo: e.target.value })}
                   placeholder="(sin título: va como texto de apertura)"
@@ -508,6 +568,46 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
                   onFocus={() => setHistorial(h => (h.length && h[h.length - 1] === inf) ? h : [...h.slice(-29), inf])}
                   rows={Math.min(14, Math.max(2, Math.ceil(s.texto.length / 90) + (s.texto.match(/\n/g) || []).length))}
                   className={`${campo} mt-2 leading-relaxed ${HAY_MARCA.test(s.texto) ? 'border-amber-400' : ''}`} />
+              )}
+              {!s.tabla && (s.texto.match(MARCA) || []).length > 0 && (
+                <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 p-2 space-y-2 text-xs">
+                  <p className="font-semibold text-amber-800 dark:text-amber-200">Para completar en esta sección</p>
+                  {(s.texto.match(MARCA) || []).map((m, k) => {
+                    const { tipo: t, que } = leerMarca(m);
+                    const clave = `${i}|${k}|${m}`;
+                    if (t === 'revisar') {
+                      return (
+                        <div key={clave} className="space-y-1">
+                          <p className="text-slate-700 dark:text-slate-200">Revisá: {que || 'el texto de arriba'}</p>
+                          <div className="flex flex-wrap gap-2">
+                            <button onClick={() => marcaRevisada(i, m)} className={`${btn} bg-emerald-600 text-white`}><Check size={12} /> Lo revisé, está bien</button>
+                            <button onClick={() => (document.querySelector(`#seccion-${i} textarea`) as HTMLTextAreaElement | null)?.focus()}
+                              className={`${btn} bg-slate-200 dark:bg-white/10`}><Pencil size={12} /> Corregir arriba</button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    const valor = dictMarca === clave ? [relleno[clave], dict.texto].filter(Boolean).join(' ') : (relleno[clave] || '');
+                    return (
+                      <div key={clave} className="space-y-1">
+                        <p className="text-slate-700 dark:text-slate-200">Falta: {que || 'este dato'}</p>
+                        <textarea value={valor} rows={2} onChange={e => setRelleno(r => ({ ...r, [clave]: e.target.value }))}
+                          placeholder="Escribilo o dictalo acá, y tocá «Poner»" className={campo} />
+                        <div className="flex flex-wrap gap-2">
+                          <button onClick={() => ponerValor(i, m, valor, clave)} disabled={!valor.trim() || dictMarca === clave}
+                            className={`${btn} bg-emerald-600 text-white`}><Check size={12} /> Poner</button>
+                          <button onClick={() => dictarMarca(clave)} disabled={dictMarca !== null && dictMarca !== clave}
+                            className={`${btn} ${dictMarca === clave ? 'bg-rose-600 text-white' : 'bg-slate-200 dark:bg-white/10'}`}>
+                            {dictMarca === clave ? <><Square size={12} /> Parar</> : <><Mic size={12} /> Dictar</>}
+                          </button>
+                          <button onClick={() => iaMarca(i, m)} disabled={!!ocupado} className={`${btn} bg-indigo-600 text-white`}>
+                            <Sparkles size={12} /> {ocupado === `marca${i}` ? 'Buscando en la ficha…' : 'Que lo escriba la IA con la ficha'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
               {dictandoEn === i && (
                 <div className="mt-2 rounded-xl border border-rose-300 p-2 space-y-1.5 text-xs">
@@ -543,9 +643,15 @@ export default function InformesRedaccionModule({ pacienteId }: { pacienteId: st
           <div className={`${caja} space-y-2`}>
             {pendientes.length > 0 ? (
               <div className="text-xs text-amber-700 dark:text-amber-300">
-                <p className="font-semibold">Faltan {pendientes.length} {pendientes.length === 1 ? 'dato' : 'datos'} por completar o revisar antes del PDF:</p>
+                <p className="font-semibold">Faltan {pendientes.length} {pendientes.length === 1 ? 'dato' : 'datos'} por completar o revisar antes del PDF. Tocá cada uno para ir a su recuadro amarillo:</p>
                 <ul className="list-disc pl-4 mt-1 space-y-0.5">
-                  {pendientes.slice(0, 8).map((p, k) => <li key={k}>{p.titulo}: {p.marca}</li>)}
+                  {pendientes.slice(0, 8).map((p, k) => (
+                    <li key={k}>
+                      <button onClick={() => irASeccion(p.i)} className="underline text-left">
+                        {p.titulo}: {leerMarca(p.marca).tipo === 'revisar' ? 'revisar' : 'falta'} {leerMarca(p.marca).que}
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               </div>
             ) : (
