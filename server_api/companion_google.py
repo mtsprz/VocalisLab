@@ -280,3 +280,32 @@ async def turno_no_vino(turno_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Ese turno no es de hoy")
     texto = asistente.registrar_asistencia(turno_id, "f")
     return JSONResponse(content={"ok": True, "texto": texto})
+
+
+# ─── Vocalis Lab como app: la web adentro, con un solo inicio de sesión ───
+
+@router.post("/api/companion/sesion-web")
+def sesion_web_para_app(request: Request):
+    """Canjea el token del dispositivo por una sesión de la web, para que la
+    app abra Vocalis Lab sin pedir el login otra vez (Google no permite su
+    login dentro de una ventana embebida). Exige lo mismo que el login de la
+    web: dispositivo vinculado con Google Y cuenta en EMAILS_PERMITIDOS o
+    PROFESIONAL_GOOGLE_ID. Desvincular el dispositivo corta el canje."""
+    from sesion_web import cuenta_autorizada, emitir_token
+    dev = _dev_autorizado(request)
+    gid = str(dev.get("profesional_google_id", "") or "")
+    try:
+        r = _sb().table("usuarios_google").select("google_id, email, name, picture")\
+            .eq("google_id", gid).execute()
+    except Exception:
+        traceback.print_exc()
+        raise HTTPException(status_code=502, detail="No se pudo leer la cuenta")
+    u = (r.data or [{}])[0]
+    email = str(u.get("email", "") or "")
+    if not gid or not cuenta_autorizada(gid, email):
+        raise HTTPException(status_code=403, detail="Cuenta no autorizada para Vocalis Lab")
+    return JSONResponse(content={"ok": True, "user": {
+        "id": gid, "email": email, "name": u.get("name") or "",
+        "picture": u.get("picture") or "", "access_token": "",
+        "session_token": emitir_token(gid, email)}},
+        headers={"Cache-Control": "no-store"})

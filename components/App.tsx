@@ -209,6 +209,15 @@ function AppInner() {
             </div>
           </div>
           <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
+            {/* Dentro de la app (Android/Windows): entra a Companion, que graba sin internet. */}
+            {(window as any).__vocalisApp && (
+              <button
+                onClick={() => (window as any).flutter_inappwebview?.callHandler('companion')}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                <Mic size={20} /> Grabar sesión (Companion)
+              </button>
+            )}
             {NAV_ITEMS.map((item) => {
               const seccion = SECCIONES.find(sec => sec.ids[0] === item.id);
               return (
