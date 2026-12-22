@@ -5,7 +5,7 @@ import { Mic, Play, Activity, GitBranch, Scale, FileText, CheckCircle2, XCircle,
 import { useClinical } from './ClinicalContext';
 import { useAuth } from './AuthContext';
 import { elegirRangoNormativo, notaEs } from './vozNormas';
-import { diaAR, fechaHora, edad } from '../utils/fechas';
+import { diaAR, fechaCorta, fechaHora, edad } from '../utils/fechas';
 
 /** Nota entre paréntesis para la mediana (solo presentación). */
 const notaMusical = (hz?: number | null) => (notaEs(hz) ? `(${notaEs(hz)})` : '');
@@ -52,12 +52,43 @@ function LineChart({ puntos, refMin, refMax, unidad, color }: any) {
       {puntos.map((p: any, i: number) => p.y == null ? null : (
         <g key={i}>
           <circle cx={X(i)} cy={Y(p.y)} r={3.5} fill={color} />
-          <text x={X(i)} y={H - 8} fontSize={9} textAnchor="middle" fill="#64748B">S{p.x}</text>
+          <text x={X(i)} y={H - 8} fontSize={13} textAnchor="middle" fill="#64748B">S{p.x}</text>
         </g>
       ))}
-      <text x={6} y={Y(hi) + 3} fontSize={9} fill="#64748B">{Number(hi).toFixed(1)}</text>
-      <text x={6} y={Y(lo) + 3} fontSize={9} fill="#64748B">{Number(lo).toFixed(1)}</text>
-      <text x={W - P} y={16} fontSize={9} fill="#64748B">{unidad}</text>
+      <text x={6} y={Y(hi) + 3} fontSize={13} fill="#64748B">{Number(hi).toFixed(1)}</text>
+      <text x={6} y={Y(lo) + 3} fontSize={13} fill="#64748B">{Number(lo).toFixed(1)}</text>
+      <text x={W - P} y={16} fontSize={13} fill="#64748B">{unidad}</text>
+    </svg>
+  );
+}
+
+/** Una barra por sesión (tono al conversar) con la franja de lo esperado en verde. */
+function BarrasSesiones({ serie, refMin, refMax }: { serie: { fecha: string; hz: number }[]; refMin?: number; refMax?: number }) {
+  const W = 560, H = 230, P = 26, ABAJO = 34;
+  const vals = serie.map(p => p.hz);
+  let hi = Math.max(...vals, refMax ?? 0) * 1.1;
+  if (!(hi > 0)) hi = 1;
+  const alto = H - ABAJO - P;
+  const Y = (v: number) => P + alto - (v / hi) * alto;
+  const ancho = (W - 2 * P) / serie.length;
+  const bw = Math.min(70, ancho * 0.6);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-56" role="img"
+      aria-label={`Tono al conversar por sesión: ${serie.map(p => `${p.fecha} ${Math.round(p.hz)} Hz`).join(', ')}`}>
+      {refMin != null && refMax != null && (
+        <rect x={P} y={Y(refMax)} width={W - 2 * P} height={Math.max(Y(refMin) - Y(refMax), 2)} fill="#10B981" opacity={0.15} />
+      )}
+      {serie.map((p, i) => {
+        const x = P + i * ancho + (ancho - bw) / 2;
+        const dentro = refMin == null || refMax == null || (p.hz >= refMin && p.hz <= refMax);
+        return (
+          <g key={i}>
+            <rect x={x} y={Y(p.hz)} width={bw} height={P + alto - Y(p.hz)} rx={6} fill={dentro ? '#6366F1' : '#F59E0B'} />
+            <text x={x + bw / 2} y={Y(p.hz) - 8} fontSize={20} fontWeight={700} textAnchor="middle" fill="currentColor">{Math.round(p.hz)}</text>
+            <text x={x + bw / 2} y={H - 10} fontSize={16} textAnchor="middle" fill="#64748B">{p.fecha}</text>
+          </g>
+        );
+      })}
     </svg>
   );
 }
@@ -82,9 +113,9 @@ function Histograma({ hist, refMin, refMax }: any) {
             height={h} fill={dentro ? '#0284C7' : '#CBD5E1'} rx={1} />
         );
       })}
-      <text x={P} y={H - 8} fontSize={9} fill="#64748B">{fmtHz(hzOf(keys[0] - 0.5))} Hz</text>
-      <text x={W - P} y={H - 8} fontSize={9} textAnchor="end" fill="#64748B">{fmtHz(hzOf(keys[keys.length - 1] + 0.5))} Hz</text>
-      <text x={W - P} y={16} fontSize={9} fill="#64748B">azul = dentro de referencia</text>
+      <text x={P} y={H - 8} fontSize={13} fill="#64748B">{fmtHz(hzOf(keys[0] - 0.5))} Hz</text>
+      <text x={W - P} y={H - 8} fontSize={13} textAnchor="end" fill="#64748B">{fmtHz(hzOf(keys[keys.length - 1] + 0.5))} Hz</text>
+      <text x={W - P} y={16} fontSize={13} fill="#64748B">azul = dentro de referencia</text>
     </svg>
   );
 }
@@ -349,6 +380,11 @@ export default function SesionesVozModule({ pacienteId }: Props) {
       </div>
       {msg && <p className="text-xs p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 font-semibold">{msg}</p>}
 
+      <p className="text-sm p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 flex items-start gap-2">
+        <AlertCircle size={16} className="mt-0.5 shrink-0" />
+        Seguimiento orientativo, grabado con el micrófono del celular o la compu. No reemplaza el análisis acústico de laboratorio.
+      </p>
+
       {respaldos.length > 0 && (
         <div className="rounded-2xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-2">
           <h3 className="font-bold text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2">
@@ -417,47 +453,68 @@ export default function SesionesVozModule({ pacienteId }: Props) {
         </div>
       </div>
 
-      {/* Evolución */}
-      <div className="bg-white/80 dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/10 p-4">
-        <h3 className="font-bold text-sm flex items-center gap-2 mb-3"><Activity size={15} className="text-indigo-500" /> Evolución sesión a sesión (línea punteada = sesión 1, banda = referencia)</h3>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div>
-            <p className="text-xs font-bold mb-1">F0 mediana conversacional (Hz)</p>
-            <LineChart puntos={serieConv.map((p: any) => ({ x: p.session_number, y: p.f0_median_hz }))} refMin={rMin} refMax={rMax} unidad="Hz" color="#0284C7" />
-          </div>
-          <div>
-            <p className="text-xs font-bold mb-1">Variabilidad de F0 (SD en semitonos)</p>
-            <LineChart puntos={serieConv.map((p: any) => ({ x: p.session_number, y: p.f0_sd_semitones }))} unidad="st" color="#7C3AED" />
-          </div>
-        </div>
-        {/* Comparador */}
-        <div className="mt-4 pt-3 border-t border-gray-200 dark:border-white/10">
-          <p className="text-xs font-bold mb-2 flex items-center gap-1.5"><GitBranch size={13} /> Comparador lado a lado</p>
-          <div className="flex gap-2 mb-2 text-xs">
-            {[['A', cmpA, setCmpA], ['B', cmpB, setCmpB]].map(([l, v, set]: any) => (
-              <select key={l} value={v} onChange={e => set(e.target.value)} className="px-2 py-1.5 rounded-lg border border-gray-300 dark:border-white/10 bg-white dark:bg-white/5">
-                <option value="">Sesión {l}…</option>
-                {sesiones.map(s => <option key={s.id} value={s.id}>{diaAR(s.recorded_at)} · {s.status}</option>)}
-              </select>
-            ))}
-          </div>
-          {cmpDatos.length === 2 && cmpDatos[0].ok && cmpDatos[1].ok && (
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              {cmpDatos.map((d: any, i: number) => (
-                <div key={i} className="p-3 rounded-xl border border-gray-200 dark:border-white/10">
-                  <p className="font-bold mb-1">Sesión {i === 0 ? 'A' : 'B'} · {diaAR(d.sesion.recorded_at)}</p>
-                  {(d.acustica || []).map((a: any) => (
-                    <p key={a.task_type} className="mt-1">
-                      <span className="font-semibold">{TASK_LABEL[a.task_type] || a.task_type}:</span> F0 {fmtHz(a.f0_median_hz)} Hz {notaMusical(a.f0_median_hz)} · rango {fmtHz(a.f0_p5_hz)}–{fmtHz(a.f0_p95_hz)} Hz · SD {fmtDb(a.f0_sd_semitones)} st
-                      {!a.validada && <span className="text-amber-600 font-bold"> (no validada)</span>}
+      {/* Cómo viene: lo principal, simple */}
+      {(() => {
+        const serie = serieConv.filter((p: any) => p.f0_median_hz != null)
+          .map((p: any) => ({ fecha: p.recorded_at ? fechaCorta(p.recorded_at).slice(0, 5) : `S${p.session_number}`, hz: Number(p.f0_median_hz), cuando: p.recorded_at }));
+        const ult = serie[serie.length - 1];
+        const ant = serie.length > 1 ? serie[serie.length - 2] : null;
+        const dentro = ult && rMin != null && rMax != null ? (ult.hz < rMin ? 'debajo' : ult.hz > rMax ? 'encima' : 'dentro') : null;
+        const frase = (d: string | null) => d === 'dentro' ? 'dentro de lo esperado' : d === 'debajo' ? 'por debajo de lo esperado' : d === 'encima' ? 'por encima de lo esperado' : '';
+        return (
+          <div className="bg-white dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/10 p-5 space-y-4">
+            {!ult ? (
+              <p className="text-base text-gray-600 dark:text-gray-300">Todavía no hay sesiones con conversación analizada. Cuando grabes una con Companion, acá vas a ver el tono al conversar.</p>
+            ) : (
+              <>
+                <div>
+                  <p className="text-sm text-gray-500">Tono al conversar · última sesión{ult.cuando ? ` (${fechaHora(ult.cuando)})` : ''}</p>
+                  <p className="text-4xl font-black text-gray-900 dark:text-white">{Math.round(ult.hz)} Hz <span className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">{notaEs(ult.hz) || ''}</span></p>
+                  {dentro ? (
+                    <p className={`text-base font-semibold mt-1 ${dentro === 'dentro' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                      {dentro === 'dentro' ? <CheckCircle2 size={16} className="inline -mt-1 mr-1" /> : <AlertCircle size={16} className="inline -mt-1 mr-1" />}
+                      {frase(dentro).charAt(0).toUpperCase() + frase(dentro).slice(1)} para su sexo y edad ({rMin} a {rMax} Hz)
                     </p>
-                  ))}
+                  ) : (
+                    <p className="text-base text-gray-500 mt-1">Sin rango de referencia: cargá sexo y fecha de nacimiento del paciente.</p>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+                <div className="pt-3 border-t border-gray-200 dark:border-white/10">
+                  <p className="text-lg font-bold text-gray-900 dark:text-white">Cómo viene, sesión a sesión</p>
+                  {serie.length < 2 ? (
+                    <p className="text-base text-gray-600 dark:text-gray-300 mt-1">Hay una sola sesión. Grabá otra para ver cómo viene.</p>
+                  ) : (
+                    <>
+                      <p className="text-sm text-gray-500 mb-2">Cada barra es una sesión{rMin != null && rMax != null ? '; la franja verde es lo esperado' : ''}.</p>
+                      <BarrasSesiones serie={serie.slice(-8)} refMin={rMin} refMax={rMax} />
+                      {ant && (
+                        <p className="text-base mt-2 text-gray-800 dark:text-gray-200">
+                          {Math.round(ult.hz) === Math.round(ant.hz) ? `Igual que la sesión anterior (${ant.fecha})`
+                            : `${ult.hz > ant.hz ? 'Subió' : 'Bajó'} ${Math.abs(Math.round(ult.hz - ant.hz))} Hz desde la sesión anterior (${ant.fecha})`}
+                          {dentro ? ` y quedó ${frase(dentro)}.` : '.'}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+            <details className="pt-3 border-t border-gray-200 dark:border-white/10">
+              <summary className="cursor-pointer text-sm font-semibold text-gray-600 dark:text-gray-300">Ver detalle técnico (tono y variabilidad por sesión)</summary>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-3">
+                <div>
+                  <p className="text-sm font-bold mb-1">Tono al conversar, mediana (Hz)</p>
+                  <LineChart puntos={serieConv.map((p: any) => ({ x: p.session_number, y: p.f0_median_hz }))} refMin={rMin} refMax={rMax} unidad="Hz" color="#0284C7" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold mb-1">Cuánto varía el tono (desvío en semitonos)</p>
+                  <LineChart puntos={serieConv.map((p: any) => ({ x: p.session_number, y: p.f0_sd_semitones }))} unidad="st" color="#7C3AED" />
+                </div>
+              </div>
+            </details>
+          </div>
+        );
+      })()}
 
       {/* Sesiones */}
       <div className="space-y-3">
@@ -521,10 +578,10 @@ export default function SesionesVozModule({ pacienteId }: Props) {
                             : <> · sin referencia: cargá sexo y fecha de nacimiento del paciente</>}
                         </p>
                       )}
-                      <div className="mt-2">
-                        <p className="font-semibold mb-1">Histograma F0 (estilo SpeechPitch)</p>
-                        <Histograma hist={a.f0_histogram} refMin={rMin} refMax={rMax} />
-                      </div>
+                      <details className="mt-2">
+                        <summary className="cursor-pointer font-semibold text-gray-600 dark:text-gray-300">Ver detalle técnico: en qué tonos habló (histograma)</summary>
+                        <div className="mt-2"><Histograma hist={a.f0_histogram} refMin={rMin} refMax={rMax} /></div>
+                      </details>
                     </div>
                   ))}
                   {/* Análisis clínico IA */}

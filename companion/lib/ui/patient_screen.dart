@@ -29,6 +29,10 @@ class _PatientScreenState extends State<PatientScreen> {
   String? _aviso;
   bool _cargando = false;
 
+  /// Turno de este momento según la agenda (sugerencia: la agenda puede cambiar).
+  Map<String, dynamic>? _turno;
+  bool _turnoDescartado = false;
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +55,7 @@ class _PatientScreenState extends State<PatientScreen> {
     if (mounted) setState(() => _cargando = true);
     String? aviso;
     try {
+      unawaited(_buscarTurno());
       await widget.deps.pacientes.sincronizar(widget.deps.api.pacientes);
       await _cachearReferencias();
       final nueva = await widget.deps.pacientes.listar();
@@ -71,6 +76,82 @@ class _PatientScreenState extends State<PatientScreen> {
         _cargando = false;
       });
     }
+  }
+
+  Future<void> _buscarTurno() async {
+    try {
+      final t = await widget.deps.api.turnoActual();
+      if (mounted) {
+        setState(() {
+          if (t?['turno_id'] != _turno?['turno_id']) _turnoDescartado = false;
+          _turno = t;
+        });
+      }
+    } catch (_) {
+      // Sin internet o sin agenda: se elige de la lista como siempre.
+    }
+  }
+
+  Future<void> _noVino(Map<String, dynamic> t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('¿No vino?'),
+        content: Text('Se marca en la agenda que ${t['nombre_abreviado']} no vino al turno de las ${t['hora']}.',
+            style: const TextStyle(fontSize: 17),),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Marcar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    String msg;
+    try {
+      await widget.deps.api.marcarNoVino('${t['turno_id']}');
+      msg = 'Listo: quedó marcado que no vino.';
+      setState(() => _turnoDescartado = true);
+    } catch (e) {
+      msg = 'No se pudo marcar (¿sin internet?). Marcalo en la agenda de Vocalis.';
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Widget _tarjetaTurno(Map<String, dynamic> t) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Turno de las ${t['hora']}', style: const TextStyle(fontSize: 16)),
+          const SizedBox(height: 4),
+          Text('¿Es ${t['nombre_abreviado']}?',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),),
+          const SizedBox(height: 12),
+          FilledButton(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+            onPressed: () => widget.onSelect('${t['paciente_id']}'),
+            child: const Text('Sí, grabar', style: TextStyle(fontSize: 18)),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => setState(() => _turnoDescartado = true),
+                child: const Text('Es otro paciente', style: TextStyle(fontSize: 16)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => _noVino(t),
+                child: const Text('No vino', style: TextStyle(fontSize: 16)),
+              ),
+            ),
+          ],),
+        ],),
+      ),
+    );
   }
 
   /// Tabla de rangos por sexo/edad para la separación de voces offline.
@@ -98,6 +179,7 @@ class _PatientScreenState extends State<PatientScreen> {
         Text('Lista local (caché). Sin internet igual funciona.',
             style: TextStyle(fontSize: 15, color: Theme.of(context).colorScheme.onSurfaceVariant),),
         const SizedBox(height: 12),
+        if (_turno != null && !_turnoDescartado) _tarjetaTurno(_turno!),
         TextField(
           style: const TextStyle(fontSize: 18),
           decoration: const InputDecoration(

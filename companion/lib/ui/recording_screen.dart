@@ -47,6 +47,9 @@ class _RecordingScreenState extends State<RecordingScreen> {
   final _nivel = ValueNotifier<double>(0.0);
   final _saturaHasta = ValueNotifier<DateTime?>(null);
   bool _grabando = false;
+  /// Modo discreto: pantalla oscura y un solo botón, para que el paciente no
+  /// sienta que lo están grabando. El consentimiento sigue igual que siempre.
+  bool _discreto = false;
   bool _procesando = false;
   double _progreso = 0;
   DateTime? _t0;
@@ -262,8 +265,42 @@ class _RecordingScreenState extends State<RecordingScreen> {
         : '${dd(d.inMinutes)}:${dd(d.inSeconds % 60)}';
   }
 
+  Widget _pantallaDiscreta() {
+    return ColoredBox(
+      color: Colors.black,
+      child: SizedBox.expand(
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(
+            width: 14,
+            height: 14,
+            decoration: BoxDecoration(color: Colors.red.shade900, shape: BoxShape.circle),
+          ),
+          const SizedBox(height: 40),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white70,
+              side: const BorderSide(color: Colors.white24),
+              padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 18),
+            ),
+            onPressed: () {
+              setState(() => _discreto = false);
+              _detener();
+            },
+            child: const Text('Terminar', style: TextStyle(fontSize: 20)),
+          ),
+          const SizedBox(height: 16),
+          TextButton(
+            onPressed: () => setState(() => _discreto = false),
+            child: const Text('Ver pantalla', style: TextStyle(fontSize: 15, color: Colors.white38)),
+          ),
+        ],),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_grabando && _discreto) return _pantallaDiscreta();
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -331,6 +368,24 @@ class _RecordingScreenState extends State<RecordingScreen> {
                 ],),
               ),
             ),
+          ),
+        if (!_procesando)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _grabando
+                ? Center(
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _discreto = true),
+                      icon: const Icon(Icons.dark_mode_outlined),
+                      label: const Text('Modo discreto', style: TextStyle(fontSize: 17)),
+                    ),
+                  )
+                : SwitchListTile(
+                    value: _discreto,
+                    onChanged: (v) => setState(() => _discreto = v),
+                    title: const Text('Grabar en modo discreto', style: TextStyle(fontSize: 17)),
+                    subtitle: const Text('Pantalla oscura y un solo botón para terminar'),
+                  ),
           ),
         const SizedBox(height: 24),
         if (_grabando) _indicadorMicrofono(),

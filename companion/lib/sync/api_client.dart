@@ -140,6 +140,17 @@ class ApiClient implements CompanionApi {
     ];
   }
 
+  /// Turno clínico de este momento según la agenda de Vocalis (o null).
+  Future<Map<String, dynamic>?> turnoActual() async {
+    final r = await _get('/turno-actual', const Duration(seconds: 20));
+    final t = r['turno'];
+    return t is Map ? Map<String, dynamic>.from(t) : null;
+  }
+
+  /// Marca en la agenda que el paciente de ese turno no vino.
+  Future<Map<String, dynamic>> marcarNoVino(String turnoId) =>
+      _post('/turnos/$turnoId/no-vino', const {}, const Duration(seconds: 30));
+
   /// URL que abre el login de Google de la app; al terminar, el backend
   /// redirige a [returnTo] con `?code=` (o `?error=`).
   String googleStartUrl(String returnTo) =>

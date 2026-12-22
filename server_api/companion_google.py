@@ -202,3 +202,81 @@ async def pacientes_companion(request: Request, q: str = "", limit: int = 200):
         })
     out.sort(key=lambda x: x["nombre_abreviado"].lower())
     return JSONResponse(content={"ok": True, "pacientes": out})
+
+
+# ─── Paciente del turno de ahora (al empezar a grabar) ─────────────────
+# Pedido de Matías (22/12/2026): Companion propone el paciente del turno de esa
+# hora y él confirma con un toque, elige otro o marca que no vino. La agenda de
+# Fonoar puede cambiar, así que es solo una sugerencia. Se saltean los horarios
+# «bloqueados» y las clases de canto. La atención clínica es de media hora.
+
+ATENCION_MIN = 30
+ANTES_MIN, DESPUES_MIN = 15, 10
+
+
+def turno_para_proponer(turnos: list, ahora: datetime):
+    """El turno clínico que cubre este momento (15 min antes del inicio hasta 10 min
+    después del final), el de inicio más cercano; None si no hay."""
+    from fechas import a_ar
+    mejor, dist = None, None
+    for t in turnos or []:
+        if t.get("estado") in ("cancelado", "no_asistio") or not t.get("paciente_id"):
+            continue
+        if not str(t.get("atencion") or "paciente").startswith("paciente"):
+            continue
+        texto = " ".join(str(t.get(k) or "") for k in ("paciente", "motivo", "notas", "tipo")).lower()
+        if "bloque" in texto:
+            continue
+        ini = a_ar(t.get("fecha_hora_iso"))
+        if not ini:
+            continue
+        fin = ini + timedelta(minutes=ATENCION_MIN)
+        if ini - timedelta(minutes=ANTES_MIN) <= ahora <= fin + timedelta(minutes=DESPUES_MIN):
+            d = abs((ahora - ini).total_seconds())
+            if dist is None or d < dist:
+                mejor, dist = t, d
+    return mejor
+
+
+def _dev_autorizado(request: Request) -> dict:
+    dev = _device_from_bearer(request)
+    sb = _sb()
+    if not sb:
+        raise HTTPException(status_code=503, detail="Supabase no configurado")
+    if not _cuenta_autorizada(sb, str(dev.get("profesional_google_id", "")), str(dev.get("id", "") or "")):
+        raise HTTPException(status_code=403, detail="Cuenta no habilitada")
+    return dev
+
+
+@router.get("/api/companion/turno-actual")
+async def turno_actual(request: Request):
+    _dev_autorizado(request)
+    import asistente
+    ahora = asistente._ahora()
+    dia = ahora.date().isoformat()
+    try:
+        ag = asistente.h_agenda(dia, dia)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"No se pudo leer la agenda: {str(e)[:120]}")
+    t = turno_para_proponer(ag.get("turnos") or [], ahora)
+    if not t:
+        return JSONResponse(content={"ok": True, "turno": None})
+    return JSONResponse(content={"ok": True, "turno": {
+        "turno_id": t.get("turno_id"), "paciente_id": t.get("paciente_id"),
+        "nombre_abreviado": _abreviar(t.get("paciente") or ""),
+        "hora": str(t.get("cuando") or "")[-5:]}})
+
+
+@router.post("/api/companion/turnos/{turno_id}/no-vino")
+async def turno_no_vino(turno_id: str, request: Request):
+    _dev_autorizado(request)
+    if not re.fullmatch(r"[0-9a-f-]{8,40}", turno_id or ""):
+        raise HTTPException(status_code=400, detail="Turno inválido")
+    import asistente
+    ahora = asistente._ahora()
+    dia = ahora.date().isoformat()
+    ag = asistente.h_agenda(dia, dia)
+    if not any(t.get("turno_id") == turno_id for t in ag.get("turnos") or []):
+        raise HTTPException(status_code=404, detail="Ese turno no es de hoy")
+    texto = asistente.registrar_asistencia(turno_id, "f")
+    return JSONResponse(content={"ok": True, "texto": texto})
