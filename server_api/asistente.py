@@ -42,8 +42,9 @@ import secrets
 import time
 import traceback
 import unicodedata
+import uuid
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
@@ -504,6 +505,179 @@ def h_pendientes(dias: int = 7) -> dict:
             faltas.append({"paciente": t.get("paciente"), "paciente_id": pid, "proximo_turno": t.get("cuando"),
                            "falta": falta})
     return {"dias": dias, "pacientes_con_turno": len(vistos), "con_pendientes": faltas}
+
+
+# ─── Datos para cargar: todos los pacientes en tratamiento ───────────
+# Pedido de Matías (22/12/2026): que el bot avise, de cualquier paciente, qué datos
+# relevantes de la historia clínica faltan cargar (anamnesis, escalas del protocolo).
+# Paciente «en tratamiento» = con turno clínico (no cancelado) en los últimos 60 días
+# o en los próximos 14, y sin marcar como inactivo. Se arma en el código, sin modelo.
+
+def _vacio(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, (dict, list)) and not v)
+
+
+def datos_pendientes(dias_atras: int = 60, dias_adelante: int = 14) -> list:
+    hoy = _ahora().date()
+    ag = h_agenda((hoy - timedelta(days=dias_atras)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat())
+    pacientes = {}
+    for t in ag.get("turnos", []):
+        pid = t.get("paciente_id")
+        if not pid or t.get("estado") == "cancelado" or not t.get("atencion", "paciente").startswith("paciente"):
+            continue
+        pacientes.setdefault(pid, t.get("paciente") or "?")
+    sb = _sb()
+    salida = []
+    _CACHE_CONFIG.pop("pendientes_pospuestos", None)
+    pospuestos = config_leer("pendientes_pospuestos") or {}
+    for pid, nombre in pacientes.items():
+        if pospuestos.get(pid, "") > hoy.isoformat():
+            continue
+        try:
+            p = sb.table("pacientes").select("activo").eq("id", pid).execute().data or []
+            if p and p[0].get("activo") is False:
+                continue
+        except Exception:
+            pass
+        falta = []
+        an = _uno("anamnesis", pid, "fecha", "id, motivo_consulta")
+        if not an:
+            falta.append("anamnesis")
+        elif _vacio(an.get("motivo_consulta")):
+            falta.append("motivo de consulta en la anamnesis")
+        ev = _uno("evaluaciones_clinicas", pid, "fecha", "id, grbas, rasati, vhi10_score")
+        if not ev or _vacio(ev.get("grbas")):
+            falta.append("GRBAS")
+        if not ev or _vacio(ev.get("rasati")):
+            falta.append("RASATI")
+        vhi = ev and not _vacio(ev.get("vhi10_score"))
+        if not vhi:
+            try:
+                vhi = bool(sb.table("autoevaluaciones").select("id").eq("paciente_id", pid)
+                           .not_.is_("vhi10_score", "null").limit(1).execute().data)
+            except Exception:
+                vhi = False
+        if not vhi:
+            falta.append("VHI-10")
+        if falta:
+            salida.append({"paciente": nombre, "paciente_id": pid, "falta": falta})
+    salida.sort(key=lambda x: (-len(x["falta"]), x["paciente"]))
+    return salida
+
+
+def texto_datos_pendientes(lista: list, tope: int = 15) -> str:
+    if not lista:
+        return ""
+    lineas = [f"📝 Datos para cargar en Vocalis ({len(lista)} paciente{'s' if len(lista) != 1 else ''} en tratamiento):"]
+    lineas += [f"• {x['paciente']}: {', '.join(x['falta'])}" for x in lista[:tope]]
+    if len(lista) > tope:
+        lineas.append(f"… y {len(lista) - tope} más.")
+    lineas.append("Si ya los tenés anotados a mano, cargalos en la ficha y dejan de aparecer.")
+    return "\n".join(lineas)
+
+
+DIAS_POSPONER = 3
+
+
+def botones_pendientes(lista: list, tope: int = 15) -> list:
+    """Por paciente: cargar ahora (le paso los datos al asistente) o posponer."""
+    return [[{"text": f"📝 Cargar · {x['paciente'][:28]}", "callback_data": f"dp:c:{x['paciente_id']}"},
+             {"text": f"⏰ En {DIAS_POSPONER} días", "callback_data": f"dp:p:{x['paciente_id']}"}]
+            for x in lista[:tope]]
+
+
+def posponer_pendiente(pid: str) -> str:
+    hasta = (_ahora().date() + timedelta(days=DIAS_POSPONER)).isoformat()
+    _CACHE_CONFIG.pop("pendientes_pospuestos", None)
+    pos = {k: v for k, v in (config_leer("pendientes_pospuestos") or {}).items() if v > _ahora().date().isoformat()}
+    pos[pid] = hasta
+    config_guardar("pendientes_pospuestos", pos)
+    return f"Listo, te lo vuelvo a mostrar el {largo(date.fromisoformat(hasta))}."
+
+
+def empezar_carga(chat_id: str, pid: str) -> str:
+    nombre = _nombre_paciente(pid) or "el paciente"
+    faltan = next((x["falta"] for x in datos_pendientes() if x["paciente_id"] == pid), [])
+    config_guardar(_clave_chat(chat_id, "carga"), {"paciente_id": pid, "paciente": nombre,
+                                                   "vence": time.time() + 3600})
+    if not faltan:
+        return f"De {nombre} no falta nada de lo que reviso. Si querés cargar otra cosa, decímela."
+    return (f"Dale. Pasame lo que tengas de {nombre} (escrito o en audio). Falta: {', '.join(faltan)}.\n"
+            "Por ejemplo: «GRBAS G2 R1 B1 A0 S1, RASATI R1 A0 S1 A0 T1 I0, VHI-10 18, motivo de consulta "
+            "disfonía de 3 meses». Antes de guardar te muestro qué va en cada campo para que confirmes.")
+
+
+def carga_actual(chat_id: str):
+    c = config_leer(_clave_chat(chat_id, "carga")) or {}
+    return c if c.get("vence", 0) > time.time() else None
+
+
+def aviso_diario_pendientes() -> bool:
+    """Una vez por día, de 7 a 21 h: la lista de datos para cargar (si hay)."""
+    ahora = _ahora()
+    if not (7 <= ahora.hour < 21) or not chat_vinculado():
+        return False
+    hoy = ahora.date().isoformat()
+    _CACHE_CONFIG.pop("ultimo_aviso_pendientes", None)
+    if config_leer("ultimo_aviso_pendientes") == hoy:
+        return False
+    config_guardar("ultimo_aviso_pendientes", hoy)
+    lista = datos_pendientes()
+    texto = texto_datos_pendientes(lista)
+    if texto:
+        _responder(chat_vinculado(), {"texto": texto, "botones": botones_pendientes(lista)})
+    return bool(texto)
+
+
+# ─── Recordatorios sueltos («recordame el 2/1 a las 10 …») ───────────
+
+def recordatorios_vencidos() -> list:
+    """Recordatorios cuya hora ya llegó y no se mandaron; los marca como mandados."""
+    _CACHE_CONFIG.pop("recordatorios", None)
+    lista = config_leer("recordatorios") or []
+    ahora = _ahora()
+    vencidos = [r for r in lista if not r.get("enviado") and a_ar(r["cuando"]) <= ahora]
+    if vencidos:
+        for r in vencidos:
+            r["enviado"] = True
+        corte = (ahora - timedelta(days=30)).isoformat()
+        config_guardar("recordatorios", [r for r in lista if not r.get("enviado") or r["cuando"] >= corte])
+    return vencidos
+
+
+def enviar_recordatorios() -> int:
+    if not chat_vinculado():
+        return 0
+    vencidos = recordatorios_vencidos()
+    for r in vencidos:
+        enviar(f"⏰ Recordatorio ({_cuando_largo(r['cuando'])}): {r['texto']}")
+    return len(vencidos)
+
+
+def h_recordatorios() -> dict:
+    lista = [r for r in (config_leer("recordatorios") or []) if not r.get("enviado")]
+    return {"pendientes": [{"cuando": _cuando_largo(r["cuando"]), "texto": r["texto"]}
+                           for r in sorted(lista, key=lambda r: r["cuando"])]}
+
+
+def p_recordatorio(fecha: str, hora: str, texto: str) -> dict:
+    fh = _fecha_hora(fecha, hora)
+    if a_ar(fh) < _ahora():
+        raise ValueError(f"El {_cuando_largo(fh)} ya pasó. ¿Qué fecha es?")
+    texto = " ".join(str(texto or "").split())[:300]
+    if not texto:
+        raise ValueError("¿Qué te recuerdo?")
+    return {"resumen": f"Recordarte el {_cuando_largo(fh)}: {texto}"}
+
+
+def e_recordatorio(fecha: str, hora: str, texto: str) -> dict:
+    fh = _fecha_hora(fecha, hora)
+    texto = " ".join(str(texto or "").split())[:300]
+    _CACHE_CONFIG.pop("recordatorios", None)
+    lista = config_leer("recordatorios") or []
+    lista.append({"id": uuid.uuid4().hex[:8], "cuando": fh, "texto": texto, "enviado": False})
+    config_guardar("recordatorios", lista)
+    return {"texto": f"✅ Te lo recuerdo por acá el {_cuando_largo(fh)}."}
 
 
 HERRAMIENTAS = {
@@ -1032,10 +1206,146 @@ def h_orientacion(paciente_id: str) -> dict:
             "etapa_quirurgica": f.get("etapa_quirurgica"), "texto": (f.get("texto") or "")[:3500]}
 
 
+HERRAMIENTAS["datos_pendientes"] = (lambda: {"pacientes": datos_pendientes()},
+                                    "Qué datos faltan cargar (anamnesis, GRBAS, RASATI, VHI-10) de TODOS los pacientes "
+                                    "en tratamiento (turno en los últimos 60 días o próximos 14). args: {}")
+HERRAMIENTAS["recordatorios"] = (h_recordatorios, "Recordatorios que Matías pidió y todavía no se mandaron. args: {}")
 HERRAMIENTAS["orientacion_clinica"] = (h_orientacion, "Última orientación clínica integral guardada del paciente "
                                                       "(lectura integrada de toda la ficha). args: {paciente_id}")
 
+# ─── Cargar datos dictados en la historia clínica ────────────────────
+# Solo lo que Matías dice: el modelo no completa ni deduce valores. Cada carga se
+# confirma con botón (paciente, campo y valor) antes de guardarse.
+
+ESCALAS = {"grbas": ("G", "R", "B", "A", "S"), "rasati": ("R", "A", "S", "A2", "T", "I")}
+CAMPOS_ANAMNESIS = {"motivo_consulta": "motivo de consulta", "diagnostico_orl": "diagnóstico ORL",
+                    "metodo_exploracion": "método de exploración ORL", "antecedentes_salud": "antecedentes de salud",
+                    "resumen_clinico": "resumen clínico"}
+
+
+def _escala(nombre: str, valor) -> dict:
+    if valor in (None, "", {}):
+        return {}
+    if isinstance(valor, str):
+        valor = json.loads(valor) if valor.strip().startswith("{") else \
+            {k.upper(): int(v) for k, v in re.findall(r"([A-Za-z]2?)\s*[:=]?\s*([0-3])", valor)}
+    out = {}
+    for k, v in dict(valor).items():
+        k = str(k).strip().upper()
+        if k not in ESCALAS[nombre]:
+            raise ValueError(f"{nombre.upper()} no tiene «{k}»: usa {', '.join(ESCALAS[nombre])}.")
+        v = int(v)
+        if not 0 <= v <= 3:
+            raise ValueError(f"{nombre.upper()} {k} va de 0 a 3 (dijiste {v}).")
+        out[k] = v
+    faltan = [k for k in ESCALAS[nombre] if k not in out]
+    if faltan:
+        raise ValueError(f"Para {nombre.upper()} me faltan {', '.join(faltan)}. ¿Cuánto es cada uno?")
+    return {k: out[k] for k in ESCALAS[nombre]}
+
+
+def _vhi10(valor):
+    if valor in (None, ""):
+        return None
+    v = int(valor)
+    if not 0 <= v <= 40:
+        raise ValueError(f"El VHI-10 va de 0 a 40 (dijiste {v}).")
+    return v
+
+
+def _txt_escala(d: dict) -> str:
+    return " ".join(f"{k}{v}" for k, v in d.items())
+
+
+def _faltantes_de(pid: str) -> list:
+    return next((x["falta"] for x in datos_pendientes() if x["paciente_id"] == pid), [])
+
+
+def p_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None) -> dict:
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
+    g, r, v = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10)
+    partes = ([f"GRBAS {_txt_escala(g)}"] if g else []) + ([f"RASATI {_txt_escala(r)}"] if r else []) + \
+        ([f"VHI-10 {v}"] if v is not None else [])
+    if not partes:
+        raise ValueError("¿Qué valores cargo? GRBAS, RASATI o VHI-10.")
+    return {"resumen": f"Cargar en la evaluación de {nombre} (con fecha de hoy): " + "; ".join(partes) + "."}
+
+
+def e_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None) -> dict:
+    g, r, v = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10)
+    campos = {**({"grbas": g} if g else {}), **({"rasati": r} if r else {}), **({"vhi10_score": v} if v is not None else {})}
+    sb = _sb()
+    hoy = _ahora().date().isoformat()
+    ev = _uno("evaluaciones_clinicas", paciente_id, "fecha", "id, fecha")
+    if ev and str(ev.get("fecha") or "")[:10] == hoy:
+        sb.table("evaluaciones_clinicas").update(campos).eq("id", ev["id"]).execute()
+    else:
+        sb.table("evaluaciones_clinicas").insert({"paciente_id": paciente_id, **campos,
+                                                  "observaciones": "Cargado desde el asistente de Telegram"}).execute()
+    resta = _faltantes_de(paciente_id)
+    return {"texto": f"✅ Guardado en la evaluación de {_nombre_paciente(paciente_id)}."
+                     + (f" Todavía falta: {', '.join(resta)}." if resta else " No falta nada de lo que reviso.")}
+
+
+def _campos_anamnesis(datos: dict) -> dict:
+    out = {}
+    datos = dict(datos or {})
+    if isinstance(datos.get("campos"), dict):
+        datos.update(datos.pop("campos"))
+    for k, v in datos.items():
+        if k not in CAMPOS_ANAMNESIS:
+            raise ValueError(f"No tengo el campo «{k}» en la anamnesis. Uso: {', '.join(CAMPOS_ANAMNESIS.values())}.")
+        v = " ".join(str(v or "").split())
+        if v:
+            out[k] = v[:1500]
+    if not out:
+        raise ValueError("¿Qué dato de la anamnesis cargo?")
+    return out
+
+
+def p_cargar_anamnesis(paciente_id: str, **datos) -> dict:
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
+    campos = _campos_anamnesis(datos)
+    an = _uno("anamnesis", paciente_id, "fecha", "id, " + ", ".join(CAMPOS_ANAMNESIS)) or {}
+    lineas = []
+    for k, v in campos.items():
+        previo = (an.get(k) or "").strip()
+        lineas.append(f"• {CAMPOS_ANAMNESIS[k]}: «{v}»" + (" (se agrega a lo que ya estaba)" if previo else ""))
+    return {"resumen": f"Cargar en la anamnesis de {nombre}:\n" + "\n".join(lineas)}
+
+
+def e_cargar_anamnesis(paciente_id: str, **datos) -> dict:
+    campos = _campos_anamnesis(datos)
+    sb = _sb()
+    an = _uno("anamnesis", paciente_id, "fecha", "id, " + ", ".join(CAMPOS_ANAMNESIS))
+    if an:
+        nuevos = {k: (f"{an[k].strip()} · {v}" if (an.get(k) or "").strip() else v) for k, v in campos.items()}
+        sb.table("anamnesis").update(nuevos).eq("id", an["id"]).execute()
+    else:
+        sb.table("anamnesis").insert({"paciente_id": paciente_id, **campos}).execute()
+    resta = _faltantes_de(paciente_id)
+    return {"texto": f"✅ Guardado en la anamnesis de {_nombre_paciente(paciente_id)}."
+                     + (f" Todavía falta: {', '.join(resta)}." if resta else " No falta nada de lo que reviso.")}
+
+
 ACCIONES = {
+    "cargar_escalas": (p_cargar_escalas, e_cargar_escalas,
+                       "Guarda escalas que Matías DICTÓ para un paciente, en la evaluación de hoy. "
+                       "args: {paciente_id, grbas?: {G,R,B,A,S} 0-3, rasati?: {R,A,S,A2,T,I} 0-3, vhi10?: 0-40}. "
+                       "Solo valores que él dijo explícitamente: nunca completes, deduzcas ni redondees; si falta "
+                       "un ítem de la escala, preguntale."),
+    "cargar_anamnesis": (p_cargar_anamnesis, e_cargar_anamnesis,
+                         "Guarda en la anamnesis datos que Matías DICTÓ. args: {paciente_id, motivo_consulta?, "
+                         "diagnostico_orl?, metodo_exploracion?, antecedentes_salud?, resumen_clinico?} (texto). "
+                         "Usá sus palabras, sin agregar diagnósticos, interpretaciones ni datos que no dijo; si no "
+                         "queda claro a qué campo va algo o de qué paciente es, preguntale antes."),
+    "recordatorio": (p_recordatorio, e_recordatorio,
+                     "Le manda a Matías un recordatorio por este chat en una fecha y hora. args: {fecha: COMO LA "
+                     "DIJO, hora: como la dijo, texto: qué recordarle, en sus palabras}"),
     "agendar_turno": (p_agendar, e_agendar,
                       "Agenda un turno. args: {paciente_id, fecha: COMO LA DIJO MATÍAS ('jueves', 'mañana', '26/11', "
                       "'26 de noviembre'), hora: como la dijo ('10', '10:30', '5 de la tarde'), duracion_min?: 45, "
@@ -2338,6 +2648,19 @@ def _procesar_callback(cb: dict) -> None:
             traceback.print_exc()
             enviar(f"No pude registrarlo ({str(e)[:120]}). Probá de nuevo o marcalo en la agenda.", chat_id)
         return
+    m = re.fullmatch(r"dp:([cp]):([0-9a-f-]{8,})", datos)
+    if m:  # datos para cargar: cargar ahora o posponer; saca la fila de ese paciente
+        filas = (((cb.get("message") or {}).get("reply_markup") or {}).get("inline_keyboard") or [])
+        quedan = [f for f in filas if not any(m.group(2) in (b.get("callback_data") or "") for b in f)]
+        if msg_id:
+            _tg("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": msg_id,
+                                           "reply_markup": {"inline_keyboard": quedan}})
+        try:
+            enviar(empezar_carga(chat_id, m.group(2)) if m.group(1) == "c" else posponer_pendiente(m.group(2)), chat_id)
+        except Exception as e:
+            traceback.print_exc()
+            enviar(f"No pude hacerlo ({str(e)[:120]}). Probá de nuevo.", chat_id)
+        return
     m = re.fullmatch(r"pr:([a-z]):([0-9a-f-]{8,})", datos)
     if m:  # protocolo: marca un paso que pasó en papel y saca ese botón
         filas = (((cb.get("message") or {}).get("reply_markup") or {}).get("inline_keyboard") or [])
@@ -2445,6 +2768,10 @@ def _procesar_update(update: dict) -> None:
     _tg("sendChatAction", {"chat_id": chat_id, "action": "typing"})
     pend = _adj(chat_id)
     prefijo = f"(adjunto pendiente: {pend['clase']} «{pend['nombre']}») " if pend else ""
+    carga = carga_actual(chat_id)
+    if carga:
+        prefijo += (f"(Matías está cargando datos de {carga['paciente']}, paciente_id {carga['paciente_id']}, "
+                    "salvo que nombre a otro paciente) ")
     _responder(chat_id, conversar(chat_id, prefijo + ("(nota de voz) " if de_voz else "") + texto))
 
 
@@ -2463,11 +2790,23 @@ async def webhook(request: Request, tareas: BackgroundTasks):
     return {"ok": True}
 
 
+def _avisos_generales() -> None:
+    """Recordatorios vencidos y, una vez por día, los datos para cargar."""
+    for f in (enviar_recordatorios, aviso_diario_pendientes):
+        try:
+            f()
+        except Exception:
+            traceback.print_exc()
+
+
 @router.post("/api/asistente/repaso-dia")
 async def repaso_dia(tareas: BackgroundTasks):
-    """Lo dispara GitHub Actions a las 07:30. Una vez por día; solo de 6 a 12 h."""
+    """Lo disparan el cron de Vercel y GitHub Actions a las 07:30. El repaso de los
+    pacientes va una vez por día y solo de 6 a 12 h; los datos para cargar y los
+    recordatorios vencidos se mandan con cualquier llamada (GitHub se atrasa horas)."""
     ahora = _ahora()
     hoy = ahora.date().isoformat()
+    tareas.add_task(_avisos_generales)
     if not (6 <= ahora.hour < 12):
         return {"ok": False, "motivo": "fuera de horario"}
     if not chat_vinculado():
@@ -2500,6 +2839,7 @@ async def previa(tareas: BackgroundTasks):
     """Lo dispara GitHub Actions cada 15 min en horario de atención: resumen del
     paciente para cada turno que empieza en los próximos 40 min (uno por turno)."""
     ahora = _ahora()
+    tareas.add_task(_avisos_generales)
     if not (7 <= ahora.hour < 22):
         return {"ok": False, "motivo": "fuera de horario"}
     if not chat_vinculado():

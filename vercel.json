@@ -1,0 +1,6 @@
+{
+  "crons": [
+    { "path": "/api/cron-avisos?que=repaso", "schedule": "30 10 * * *" },
+    { "path": "/api/cron-avisos?que=previa", "schedule": "0 13 * * *" }
+  ]
+}
