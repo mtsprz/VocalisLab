@@ -545,12 +545,19 @@ def datos_pendientes(dias_atras: int = 60, dias_adelante: int = 14) -> list:
             falta.append("anamnesis")
         elif _vacio(an.get("motivo_consulta")):
             falta.append("motivo de consulta en la anamnesis")
-        ev = _uno("evaluaciones_clinicas", pid, "fecha", "id, grbas, rasati, vhi10_score")
-        if not ev or _vacio(ev.get("grbas")):
+        # Un dato cuenta si está en cualquiera de las evaluaciones (se cargan por partes).
+        try:
+            evs = (sb.table("evaluaciones_clinicas").select("grbas, rasati, vhi10_score, riesgo_vocal_score")
+                   .eq("paciente_id", pid).order("fecha", desc=True).limit(30).execute().data or [])
+        except Exception:
+            evs = []
+        ev = {k: next((e[k] for e in evs if not _vacio(e.get(k))), None)
+              for k in ("grbas", "rasati", "vhi10_score", "riesgo_vocal_score")}
+        if _vacio(ev.get("grbas")):
             falta.append("GRBAS")
-        if not ev or _vacio(ev.get("rasati")):
+        if _vacio(ev.get("rasati")):
             falta.append("RASATI")
-        vhi = ev and not _vacio(ev.get("vhi10_score"))
+        vhi = not _vacio(ev.get("vhi10_score"))
         if not vhi:
             try:
                 vhi = bool(sb.table("autoevaluaciones").select("id").eq("paciente_id", pid)
@@ -559,6 +566,17 @@ def datos_pendientes(dias_atras: int = 60, dias_adelante: int = 14) -> list:
                 vhi = False
         if not vhi:
             falta.append("VHI-10")
+        # Ficha de evaluación de riesgo vocal (anexo 1 del cuadernillo de Fonoar): cuenta su puntaje
+        # total, cargado en la evaluación o respondido por el paciente en la autoevaluación.
+        riesgo = not _vacio(ev.get("riesgo_vocal_score"))
+        if not riesgo:
+            try:
+                riesgo = bool(sb.table("autoevaluaciones").select("id").eq("paciente_id", pid)
+                              .not_.is_("riesgo_vocal_score", "null").limit(1).execute().data)
+            except Exception:
+                riesgo = False
+        if not riesgo:
+            falta.append("ficha de riesgo vocal")
         if falta:
             salida.append({"paciente": nombre, "paciente_id": pid, "falta": falta})
     salida.sort(key=lambda x: (-len(x["falta"]), x["paciente"]))
@@ -604,7 +622,7 @@ def empezar_carga(chat_id: str, pid: str) -> str:
         return f"De {nombre} no falta nada de lo que reviso. Si querés cargar otra cosa, decímela."
     return (f"Dale. Pasame lo que tengas de {nombre} (escrito o en audio). Falta: {', '.join(faltan)}.\n"
             "Por ejemplo: «GRBAS G2 R1 B1 A0 S1, RASATI R1 A0 S1 A0 T1 I0, VHI-10 18, motivo de consulta "
-            "disfonía de 3 meses». Antes de guardar te muestro qué va en cada campo para que confirmes.")
+            "disfonía de 3 meses, riesgo vocal total 84». Antes de guardar te muestro qué va en cada campo para que confirmes.")
 
 
 def carga_actual(chat_id: str):
@@ -1207,7 +1225,7 @@ def h_orientacion(paciente_id: str) -> dict:
 
 
 HERRAMIENTAS["datos_pendientes"] = (lambda: {"pacientes": datos_pendientes()},
-                                    "Qué datos faltan cargar (anamnesis, GRBAS, RASATI, VHI-10) de TODOS los pacientes "
+                                    "Qué datos faltan cargar (anamnesis, GRBAS, RASATI, VHI-10, ficha de riesgo vocal) de TODOS los pacientes "
                                     "en tratamiento (turno en los últimos 60 días o próximos 14). args: {}")
 HERRAMIENTAS["recordatorios"] = (h_recordatorios, "Recordatorios que Matías pidió y todavía no se mandaron. args: {}")
 HERRAMIENTAS["orientacion_clinica"] = (h_orientacion, "Última orientación clínica integral guardada del paciente "
@@ -1261,25 +1279,38 @@ def _faltantes_de(pid: str) -> list:
     return next((x["falta"] for x in datos_pendientes() if x["paciente_id"] == pid), [])
 
 
-def p_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None) -> dict:
+def _riesgo(valor):
+    if valor in (None, ""):
+        return None
+    v = int(valor)
+    if not 0 <= v <= 207:
+        raise ValueError(f"El puntaje total de la ficha de riesgo vocal va de 0 a 207 (dijiste {v}).")
+    return v
+
+
+def p_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None, riesgo_vocal=None) -> dict:
     nombre = _nombre_paciente(paciente_id)
     if not nombre:
         return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
-    g, r, v = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10)
+    from autoevaluacion import grupo_riesgo
+    g, r, v, rv = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10), _riesgo(riesgo_vocal)
     partes = ([f"GRBAS {_txt_escala(g)}"] if g else []) + ([f"RASATI {_txt_escala(r)}"] if r else []) + \
-        ([f"VHI-10 {v}"] if v is not None else [])
+        ([f"VHI-10 {v}"] if v is not None else []) + \
+        ([f"ficha de riesgo vocal, total {rv}/207 ({grupo_riesgo(rv)})"] if rv is not None else [])
     if not partes:
-        raise ValueError("¿Qué valores cargo? GRBAS, RASATI o VHI-10.")
+        raise ValueError("¿Qué valores cargo? GRBAS, RASATI, VHI-10 o el total de la ficha de riesgo vocal.")
     return {"resumen": f"Cargar en la evaluación de {nombre} (con fecha de hoy): " + "; ".join(partes) + "."}
 
 
-def e_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None) -> dict:
-    g, r, v = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10)
-    campos = {**({"grbas": g} if g else {}), **({"rasati": r} if r else {}), **({"vhi10_score": v} if v is not None else {})}
+def e_cargar_escalas(paciente_id: str, grbas=None, rasati=None, vhi10=None, riesgo_vocal=None) -> dict:
+    g, r, v, rv = _escala("grbas", grbas), _escala("rasati", rasati), _vhi10(vhi10), _riesgo(riesgo_vocal)
+    campos = {**({"grbas": g} if g else {}), **({"rasati": r} if r else {}),
+              **({"vhi10_score": v} if v is not None else {}), **({"riesgo_vocal_score": rv} if rv is not None else {})}
     sb = _sb()
     hoy = _ahora().date().isoformat()
     ev = _uno("evaluaciones_clinicas", paciente_id, "fecha", "id, fecha")
-    if ev and str(ev.get("fecha") or "")[:10] == hoy:
+    dia_ev = a_ar(ev.get("fecha")) if ev else None
+    if ev and dia_ev and dia_ev.date().isoformat() == hoy:
         sb.table("evaluaciones_clinicas").update(campos).eq("id", ev["id"]).execute()
     else:
         sb.table("evaluaciones_clinicas").insert({"paciente_id": paciente_id, **campos,
@@ -1335,7 +1366,8 @@ def e_cargar_anamnesis(paciente_id: str, **datos) -> dict:
 ACCIONES = {
     "cargar_escalas": (p_cargar_escalas, e_cargar_escalas,
                        "Guarda escalas que Matías DICTÓ para un paciente, en la evaluación de hoy. "
-                       "args: {paciente_id, grbas?: {G,R,B,A,S} 0-3, rasati?: {R,A,S,A2,T,I} 0-3, vhi10?: 0-40}. "
+                       "args: {paciente_id, grbas?: {G,R,B,A,S} 0-3, rasati?: {R,A,S,A2,T,I} 0-3, vhi10?: 0-40, "
+                       "riesgo_vocal?: puntaje TOTAL de la ficha de evaluación de riesgo vocal (anexo 1), 0-207}. "
                        "Solo valores que él dijo explícitamente: nunca completes, deduzcas ni redondees; si falta "
                        "un ítem de la escala, preguntale."),
     "cargar_anamnesis": (p_cargar_anamnesis, e_cargar_anamnesis,

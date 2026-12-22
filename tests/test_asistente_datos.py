@@ -95,11 +95,14 @@ def base(monkeypatch):
 
 
 def test_datos_pendientes_de_todos_los_pacientes_en_tratamiento(base):
+    db = base[0]
     lista = {x["paciente"]: x["falta"] for x in A.datos_pendientes()}
-    assert lista == {"Ana Inventada": ["anamnesis", "GRBAS", "RASATI", "VHI-10"],
-                     "Beto Inventado": ["RASATI"]}  # VHI-10 lo respondió por autoevaluación
+    assert lista == {"Ana Inventada": ["anamnesis", "GRBAS", "RASATI", "VHI-10", "ficha de riesgo vocal"],
+                     "Beto Inventado": ["RASATI", "ficha de riesgo vocal"]}  # VHI-10 lo respondió por autoevaluación
     texto = A.texto_datos_pendientes(A.datos_pendientes())
-    assert texto.startswith("📝 Datos para cargar") and "Beto Inventado: RASATI" in texto
+    assert texto.startswith("📝 Datos para cargar") and "Beto Inventado: RASATI, ficha de riesgo vocal" in texto
+    db["autoevaluaciones"].append({"id": "y", "paciente_id": "p2", "riesgo_vocal_score": 60})
+    assert {x["paciente"]: x["falta"] for x in A.datos_pendientes()}["Beto Inventado"] == ["RASATI"]
 
 
 def test_aviso_diario_una_vez_con_botones_y_posponer(base):
@@ -126,6 +129,15 @@ def test_cargar_escalas_confirma_y_guarda_solo_lo_dictado(base):
     ev = [f for f in db["evaluaciones_clinicas"] if f["paciente_id"] == "p1"][-1]
     assert ev["grbas"] == {"G": 2, "R": 1, "B": 1, "A": 0, "S": 1} and ev["vhi10_score"] == 18
     assert "rasati" not in ev and "RASATI" in out["texto"]
+    r = A.p_cargar_escalas("p1", riesgo_vocal=84)
+    assert "total 84/207 (Grupo 2 (Riesgo Moderado))" in r["resumen"]
+    with pytest.raises(ValueError, match="0 a 207"):
+        A.p_cargar_escalas("p1", riesgo_vocal=300)
+    A.e_cargar_escalas("p1", riesgo_vocal=84)
+    assert [f for f in db["evaluaciones_clinicas"] if f["paciente_id"] == "p1"][-1]["riesgo_vocal_score"] == 84
+    # Cargado en partes (dos evaluaciones): ya no figura nada de escalas para Ana.
+    ana = {x["paciente"]: x["falta"] for x in A.datos_pendientes()}["Ana Inventada"]
+    assert ana == ["anamnesis", "RASATI"]
 
 
 def test_cargar_anamnesis_agrega_sin_pisar(base):
