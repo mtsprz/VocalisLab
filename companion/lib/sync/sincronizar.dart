@@ -196,7 +196,7 @@ Future<String> importarArchivo(
   }
   await deps.vault.cifrarArchivo(destino);
   final ajustes = await AppSettings.load();
-  final fecha = (grabadoEl ?? await f.lastModified()).toIso8601String();
+  final fecha = (grabadoEl ?? await f.lastModified()).toUtc().toIso8601String();
   await deps.store.crear({
     'device_session_id': dsid,
     'patient_id': pacienteId,
@@ -212,7 +212,7 @@ Future<String> importarArchivo(
     'consent_recorded': consentimiento ? 1 : 0,
     'status': 'queued',
     'finalized': 1,
-    'created_at': ahora.toIso8601String(),
+    'created_at': ahora.toUtc().toIso8601String(),
   });
   cambiosSync.value++;
   sincronizarEnFondo(deps, dsid);

@@ -96,7 +96,7 @@ class _RecordingScreenState extends State<RecordingScreen> {
       final docs = await getApplicationDocumentsDirectory();
       _dsid = _nuevoId();
       _sesDir = p.join(docs.path, 'sesiones', _dsid);
-      final ahora = DateTime.now().toIso8601String();
+      final ahora = DateTime.now().toUtc().toIso8601String(); // UTC con «Z»: sin zona, el servidor la tomaba 3 h antes
       // La fila existe desde el primer segundo: si la app muere, la sesión
       // aparece como "interrumpida" y se recupera desde Sincronizar.
       await widget.deps.store.crear({

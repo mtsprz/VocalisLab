@@ -58,7 +58,7 @@ class MockPatientRepository implements PatientRepository {
           'nombre_abreviado': p.nombreAbreviado,
           'sexo_referencia': p.sexoReferencia,
           'fecha_nacimiento': p.fechaNacimiento,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         },);
       }
     });
@@ -76,7 +76,7 @@ class MockPatientRepository implements PatientRepository {
             'nombre_abreviado': p.nombreAbreviado,
             'sexo_referencia': p.sexoReferencia,
             'fecha_nacimiento': p.fechaNacimiento,
-            'updated_at': DateTime.now().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
           },
           conflictAlgorithm: ConflictAlgorithm.replace,);
     }

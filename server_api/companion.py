@@ -132,6 +132,28 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+_CON_ZONA = re.compile(r"(Z|[+-]\d{2}:?\d{2})$", re.I)
+
+
+def instante(valor):
+    """Fecha y hora con zona, en UTC. Companion mandaba la hora del teléfono sin
+    zona («2026-12-22T14:11:00»): la base la tomaba como UTC y la sesión aparecía
+    3 h antes. Una hora sin zona es hora de Argentina. Devuelve None si no se lee."""
+    if valor in (None, ""):
+        return None
+    t = str(valor).strip().replace(" ", "T", 1)
+    # Python 3.10 solo lee fracciones de 3 o 6 dígitos: se completan a 6.
+    t = re.sub(r"\.(\d{1,6})\d*", lambda m: "." + m.group(1).ljust(6, "0"), t, count=1)
+    t = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", t)
+    try:
+        dt = datetime.fromisoformat(t[:-1] + "+00:00" if t.upper().endswith("Z") else t)
+    except ValueError:
+        return None
+    if dt.tzinfo is None or not _CON_ZONA.search(t):
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=-3)))
+    return dt.astimezone(timezone.utc).isoformat()
+
+
 def _pairing_code(n=6):
     alfabeto = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     return "".join(secrets.choice(alfabeto) for _ in range(n))
@@ -731,7 +753,7 @@ async def crear_sesion(request: Request):
         "profesional_google_id": dev["profesional_google_id"],
         "device_id": dev["id"],
         "device_session_id": dsid,
-        "recorded_at": body.get("recorded_at"),
+        "recorded_at": instante(body.get("recorded_at")) or _now_iso(),
         "audio_duration_sec": dur or None,
         "audio_codec": str(body.get("audio_codec", "") or "")[:20],
         "audio_bitrate_kbps": body.get("audio_bitrate_kbps"),
@@ -1367,7 +1389,7 @@ async def guardar_pitchmeter(request: Request):
     ses = sb.table("companion_sessions").insert({
         "patient_id": pid, "profesional_google_id": prof,
         "device_id": None, "device_session_id": f"pm-{secrets.token_hex(6)}",
-        "recorded_at": body.get("recorded_at") or _now_iso(),
+        "recorded_at": instante(body.get("recorded_at")) or _now_iso(),
         "audio_storage_path": None,
         "audio_duration_sec": _num_o_none(body.get("duracion_s"), 0, 7200),
         "status": "processed", "dsp_version": "web-pitchmeter/1.0",
@@ -1433,7 +1455,7 @@ async def crear_sesion_web(
         r = sb.table("companion_sessions").insert({
             "patient_id": paciente_id, "profesional_google_id": uid,
             "device_id": None, "device_session_id": dsid,
-            "recorded_at": recorded_at or None,
+            "recorded_at": instante(recorded_at),
             "audio_storage_path": path, "audio_mime": mime,
             "audio_size_bytes": len(data), "audio_duration_sec": audio_duration_sec or None,
             "audio_codec": "web", "dsp_version": "web-emergency/1.0",
@@ -1486,7 +1508,7 @@ async def crear_importacion(request: Request):
             "patient_id": patient_id,
             "profesional_google_id": dev["profesional_google_id"],
             "device_id": dev["id"], "device_session_id": dsid,
-            "recorded_at": body.get("recorded_at") or _now_iso(),
+            "recorded_at": instante(body.get("recorded_at")) or _now_iso(),
             "audio_duration_sec": dur, "audio_codec": "importado",
             "dsp_version": "servidor-praat/1.0", "device_info": info,
             "consent_recorded": bool(body.get("consent_recorded", False)),
