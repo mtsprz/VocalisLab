@@ -91,9 +91,23 @@ def _obra_social(texto: str) -> str:
     return t.upper() if len(t) <= 6 else _titulo(t)
 
 
+_BLOQUEADO = re.compile(r"\bbloq(?:ue\w*)?\b", re.IGNORECASE)
+_FLECHAS = " -–—=<>→➜➔➡►▶»*•|"
+
+
+def es_bloqueado(texto: str) -> bool:
+    """«→ BLOQUEADO»: Fonoar avisa que ese horario no se toma. No es un paciente."""
+    return bool(_BLOQUEADO.search(_sin_tildes(texto)))
+
+
+def nombre_incompleto(nombre: str) -> bool:
+    """Falta el nombre o el apellido («Javier»): no alcanza para saber quién es."""
+    return len(clave_nombre(nombre)) < 2
+
+
 def interpretar_paciente(campo: str) -> dict:
     """'ALVAREZ YESICA TTO' → nombre, tipo y motivo."""
-    texto = re.sub(r"\s+", " ", (campo or "").strip())
+    texto = re.sub(r"\s+", " ", (campo or "").strip()).strip(_FLECHAS)
     motivo = ""
     for prefijo, nombre_motivo in PREFIJOS_MOTIVO.items():
         if texto.upper().startswith(prefijo + " "):
@@ -189,7 +203,7 @@ def _filas_desde_texto(texto: str) -> list:
 
 
 def parsear_agenda(contenido: str, asunto: str = "") -> dict:
-    """{'fecha': 'AAAA-MM-DD' | '', 'turnos': [...], 'avisos': [...]}."""
+    """{'fecha': 'AAAA-MM-DD' | '', 'turnos': [...], 'bloqueados': ['HH:MM'], 'avisos': [...]}."""
     contenido = contenido or ""
     m = _FECHA.search(asunto or "") or _FECHA.search(re.sub(r"<[^>]+>", " ", contenido))
     fecha = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}" if m else ""
@@ -199,7 +213,7 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         filas = p.filas
     else:
         filas = _filas_desde_texto(contenido)
-    turnos, avisos, seccion = [], [], ""
+    turnos, bloqueados, avisos, seccion = [], [], [], ""
     for celdas in filas:
         celdas = [c for c in celdas]
         if not celdas or not any(celdas):
@@ -214,6 +228,9 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
             continue
         hora = f"{int(mh.group(1)):02d}:{mh.group(2)}"
         campo = celdas[1] if len(celdas) > 1 else ""
+        if es_bloqueado(" ".join(celdas[1:])):
+            bloqueados.append(hora)
+            continue
         if not campo.strip():
             avisos.append(f"{hora}: fila sin paciente, se omitió.")
             continue
@@ -231,9 +248,11 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         })
     if not fecha:
         avisos.append("No se encontró la fecha («Turnos del DD/MM/AAAA»): indicála a mano.")
-    if not turnos:
+    if bloqueados:
+        avisos.append(f"Horarios bloqueados por Fonoar (no son pacientes): {', '.join(bloqueados)}.")
+    elif not turnos:
         avisos.append("No se encontraron turnos en el texto.")
-    return {"fecha": fecha, "turnos": turnos, "avisos": avisos}
+    return {"fecha": fecha, "turnos": turnos, "bloqueados": bloqueados, "avisos": avisos}
 
 
 # ─── Importación a la base ─────────────────────────────────────────────
@@ -282,6 +301,33 @@ def _actualizar_paciente(sb, pid: str, cambios: dict) -> list:
         return ["Falta correr la migración SQL: centro y obra social no se guardaron."]
 
 
+MOTIVO_BLOQUEO = "Bloqueado en la agenda de Fonoar"
+
+
+def _guardar_bloqueos(fecha: str, horas: list) -> None:
+    """Los horarios bloqueados del mail pasan a ser bloqueos de la agenda. Si el mail del
+    mismo día vuelve a llegar, reemplazan a los anteriores de Fonoar."""
+    from asistente import config_guardar, config_leer
+    from datetime import datetime, timedelta
+    previos = config_leer("bloqueos") or []
+    prefijo = f"fonoar-{fecha}-"
+    lista = [b for b in previos if not str(b.get("id", "")).startswith(prefijo)]
+    for h in dict.fromkeys(horas):
+        ini = datetime.fromisoformat(f"{fecha}T{h}:00-03:00")
+        lista.append({"id": prefijo + h.replace(":", ""), "inicio": ini.isoformat(),
+                      "fin": (ini + timedelta(minutes=30)).isoformat(), "motivo": MOTIVO_BLOQUEO})
+    if lista != previos:
+        config_guardar("bloqueos", lista)
+
+
+def _guardar_sin_identificar(fecha: str, items: list) -> None:
+    from asistente import config_guardar, config_leer
+    previos = config_leer("fonoar_sin_identificar") or []
+    lista = [x for x in previos if x.get("fecha") != fecha][-40:] + [dict(x, fecha=fecha) for x in items]
+    if lista != previos:
+        config_guardar("fonoar_sin_identificar", lista)
+
+
 def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = False,
                     sb=None) -> dict:
     """Crea/actualiza pacientes y turnos de la agenda parseada."""
@@ -310,11 +356,33 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
     resultado = {"fecha": fecha, "centro": centro, "simulacion": simular,
                  "pacientes_nuevos": 0, "pacientes_actualizados": 0,
                  "turnos_nuevos": 0, "turnos_existentes": 0, "detalle": [],
+                 "bloqueados": list(agenda.get("bloqueados") or []), "sin_identificar": [],
                  "avisos": list(agenda.get("avisos") or [])}
     for t in agenda.get("turnos") or []:
         item = {"hora": t["hora"], "paciente": t["nombre"], "tipo": t["tipo"], "motivo": t.get("motivo", ""),
                 "obra_social": t.get("obra_social", ""), "telefono": t.get("telefono", "")}
-        candidatos = buscar(t["nombre"])
+        if nombre_incompleto(t["nombre"]):
+            # «Javier» a secas: no se crea un paciente ni se adivina cuál es.
+            clave = clave_nombre(t["nombre"])
+            canto = t.get("motivo") == "Clase de canto"
+            candidatos = [p for p in indice.get(clave, []) if canto and p.get("tipo_atencion") == "canto"]
+            if len(candidatos) != 1:
+                posibles = [p for kk, ps in indice.items() for p in ps
+                            if clave and clave < kk and p.get("activo") is not False]
+                ids = {p["id"] for p in posibles}
+                en_hora = (sb.table("turnos").select("*")
+                           .eq("fecha_hora", f"{fecha}T{t['hora']}:00-03:00").execute().data or [])
+                if any(x.get("paciente_id") in ids and x.get("estado") != "cancelado" for x in en_hora):
+                    resultado["turnos_existentes"] += 1  # ya se aclaró quién era
+                    continue
+                nombres = [p.get("nombre_completo") or p.get("nombre") for p in posibles][:5]
+                resultado["sin_identificar"].append(dict(item, posibles=nombres))
+                resultado["avisos"].append(
+                    f"{t['hora']} «{t['nombre']}»: falta nombre o apellido, no se agendó."
+                    + (f" ¿Es {' o '.join(nombres)}?" if nombres else ""))
+                continue
+        else:
+            candidatos = buscar(t["nombre"])
         if len(candidatos) > 1:
             resultado["avisos"].append(
                 f"{t['hora']} {t['nombre']}: hay {len(candidatos)} pacientes parecidos; se usó el primero, revisalo.")
@@ -379,6 +447,12 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
         resultado["detalle"].append(item)
     resultado["avisos"] = list(dict.fromkeys(resultado["avisos"]))
     if not simular:
+        try:
+            _guardar_bloqueos(fecha, resultado["bloqueados"])
+            _guardar_sin_identificar(fecha, resultado["sin_identificar"])
+        except Exception:
+            traceback.print_exc()
+            resultado["avisos"].append("No se pudieron guardar los horarios bloqueados o sin identificar.")
         # El asistente avisa por Telegram (no interrumpe si falla).
         try:
             from asistente import aviso_agenda_importada, config_guardar

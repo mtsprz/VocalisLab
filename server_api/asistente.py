@@ -265,9 +265,28 @@ def h_agenda(desde: str = "", hasta: str = "") -> dict:
            "pacientes_clinicos": sum(1 for t in activos if t.get("atencion", "paciente").startswith("paciente")),
            "clases_de_canto": sum(1 for t in activos if t.get("atencion", "paciente").startswith("clase")),
            "turnos": turnos}
-    falta = fonoar_sin_cargar(d, h, turnos)
+    dudosos = _sin_identificar(d, h, activos)
+    if dudosos:
+        out["sin_identificar"] = dudosos
+    falta = "" if dudosos else fonoar_sin_cargar(d, h, turnos)
     if falta:
         out["aviso"] = falta
+    return out
+
+
+def _sin_identificar(desde: str, hasta: str, activos: list) -> list:
+    """Filas de Fonoar sin nombre o apellido («Javier») que siguen sin aclararse."""
+    out = []
+    for x in config_leer("fonoar_sin_identificar") or []:
+        if not desde <= str(x.get("fecha")) <= hasta:
+            continue
+        palabras = set(_norm(x.get("paciente")).split())
+        dia = str(x["fecha"])
+        if any(palabras <= set(_norm(t.get("paciente")).split())
+               and dia_ar(t.get("fecha_hora_iso")) == dia for t in activos):
+            continue
+        out.append({"fecha": dia, "hora": x.get("hora"), "dice": x.get("paciente"), "tipo": x.get("tipo"),
+                    "posibles": x.get("posibles") or []})
     return out
 
 
@@ -297,18 +316,28 @@ def fonoar_sin_cargar(desde: str, hasta: str, turnos: list) -> str:
 
 
 def h_buscar_paciente(texto: str) -> dict:
-    """Pacientes cuyo nombre contiene las palabras buscadas."""
+    """Pacientes cuyo nombre contiene las palabras buscadas; si no hay, los de
+    nombre parecido (dictados y variantes: «Piñeiro» / «Pineyro»)."""
+    from difflib import SequenceMatcher
     palabras = [w for w in re.split(r"\s+", _norm(texto)) if len(w) > 1]
     filas = _consulta_tolerante(
         lambda campos: _sb().table("pacientes").select(campos).limit(5000),
-        "id, nombre_completo, nombre, centro, obra_social, ocupacion", "id, nombre_completo, nombre, ocupacion")
-    hallados = []
+        "id, nombre_completo, nombre, centro, obra_social, ocupacion, activo",
+        "id, nombre_completo, nombre, ocupacion, activo")
+    hallados, parecidos = [], []
     for p in filas:
+        if p.get("activo") is False:
+            continue
         nombre = _norm(p.get("nombre_completo") or p.get("nombre") or "")
-        if palabras and all(w in nombre for w in palabras):
-            hallados.append({"paciente_id": p["id"], "nombre": p.get("nombre_completo") or p.get("nombre"),
+        exacto = bool(palabras) and all(w in nombre for w in palabras)
+        if exacto or (palabras and all(any(SequenceMatcher(None, w, n).ratio() >= 0.8 for n in nombre.split())
+                                       for w in palabras)):
+            (hallados if exacto else parecidos).append({"paciente_id": p["id"], "nombre": p.get("nombre_completo") or p.get("nombre"),
                              "centro": NOMBRE_CENTRO.get(p.get("centro") or "", p.get("centro") or ""),
                              "obra_social": p.get("obra_social") or "", "ocupacion": p.get("ocupacion") or ""})
+    if not hallados and parecidos:
+        return {"cantidad": len(parecidos), "pacientes": parecidos[:10],
+                "nota": "No hay coincidencia exacta: son nombres parecidos."}
     return {"cantidad": len(hallados), "pacientes": hallados[:10]}
 
 
@@ -1902,6 +1931,147 @@ ACCIONES.update({
 })
 
 
+# ─── Turnos mal cargados desde Fonoar ─────────────────────────────────
+
+_TABLAS_FICHA = (("anamnesis", "paciente_id"), ("evaluaciones_clinicas", "paciente_id"),
+                 ("analisis_acusticos", "paciente_id"), ("autoevaluaciones", "paciente_id"),
+                 ("archivos_paciente", "paciente_id"), ("practicas", "paciente_id"),
+                 ("companion_sessions", "patient_id"))
+
+
+def _ficha_vacia(pid: str) -> bool:
+    """True solo si se pudo comprobar que la ficha no tiene datos clínicos."""
+    try:
+        return not any(_sb().table(t).select("id").eq(c, pid).limit(1).execute().data for t, c in _TABLAS_FICHA)
+    except Exception:
+        return False
+
+
+def _ficha_provisoria(pid: str, turno_id: str) -> str:
+    """Nombre de la ficha si la creó la importación sin nombre completo («Javier»), está
+    vacía y no tiene otros turnos: se puede archivar. "" si hay cualquier duda."""
+    from agenda_fonoar import es_bloqueado, nombre_incompleto
+    try:
+        p = (_sb().table("pacientes").select("*").eq("id", pid).execute().data or [{}])[0]
+        nombre = p.get("nombre_completo") or p.get("nombre") or ""
+        automatica = (p.get("origen") == "agenda_fonoar"
+                      or str(p.get("notas_iniciales") or "").startswith("Alta automática desde la agenda de Fonoar"))
+        if not automatica or p.get("activo") is False or not (nombre_incompleto(nombre) or es_bloqueado(nombre)):
+            return ""
+        otros = [t for t in _sb().table("turnos").select("id").eq("paciente_id", pid).execute().data or []
+                 if t.get("id") != turno_id]
+        return nombre if not otros and _ficha_vacia(pid) else ""
+    except Exception:
+        return ""
+
+
+def _horario_corregido(t: dict, fecha: str, hora: str) -> str:
+    dt = a_ar(t["fecha_hora"])
+    return _fecha_hora(fecha or dt.date().isoformat(), hora or f"{dt:%H:%M}")
+
+
+def p_corregir_paciente(turno_id: str, paciente_id: str, fecha: str = "", hora: str = "") -> dict:
+    t = _turno(turno_id)
+    if not t:
+        return {"error": "Turno inexistente: consultá la agenda para obtener el turno_id."}
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
+    if t.get("paciente_id") == paciente_id:
+        return {"error": "Ese turno ya es de ese paciente; para cambiar el horario usá reprogramar_turno."}
+    viejo = (t.get("pacientes") or {}).get("nombre_completo") or "sin nombre"
+    texto = f"El turno de «{viejo}» del {_cuando_largo(t['fecha_hora'])} pasa a ser de {nombre}"
+    fh = _horario_corregido(t, fecha, hora)
+    if a_ar(fh) != a_ar(t["fecha_hora"]):
+        texto += f", el {_cuando_largo(fh)}"
+        choques = _superpuestos(fh, int(t.get("duracion_min") or 45), excluir=turno_id)
+        if choques:
+            texto += f".\n⚠️ Se superpone con: {', '.join(choques)}"
+    texto += "."
+    if t.get("estado") == "completado" or "Evolución" in (t.get("notas") or ""):
+        texto += f"\n⚠️ Ese turno ya tiene la sesión registrada: queda en la ficha de {nombre}."
+    dia = dia_ar(fh)
+    otros = [x for x in (_sb().table("turnos").select("id, fecha_hora, estado").eq("paciente_id", paciente_id)
+                         .gte("fecha_hora", f"{dia}T00:00:00-03:00").lte("fecha_hora", f"{dia}T23:59:59-03:00")
+                         .execute().data or []) if x.get("id") != turno_id and x.get("estado") != "cancelado"]
+    if otros:
+        horas = ", ".join(f"{a_ar(x['fecha_hora']):%H:%M}" for x in otros)
+        texto += f"\n⚠️ {nombre} ya tiene otro turno ese día a las {horas}: sigue en pie, decime si lo cancelo."
+    if _ficha_provisoria(t.get("paciente_id"), turno_id):
+        texto += f"\nArchivo la ficha provisoria «{viejo}», que está vacía."
+    return {"resumen": texto}
+
+
+def e_corregir_paciente(turno_id: str, paciente_id: str, fecha: str = "", hora: str = "") -> dict:
+    t = _turno(turno_id)
+    if not t:
+        raise ValueError("ese turno ya no existe")
+    viejo_id = t.get("paciente_id")
+    provisoria = _ficha_provisoria(viejo_id, turno_id)
+    fh = _horario_corregido(t, fecha, hora)
+    cambia_hora = a_ar(fh) != a_ar(t["fecha_hora"])
+    sb = _sb()
+    sb.table("turnos").update({"paciente_id": paciente_id}).eq("id", turno_id).execute()
+    fila = (sb.table("turnos").select("*").eq("id", turno_id).execute().data or [{}])[0]
+    if cambia_hora or fila.get("google_event_id"):
+        _actualizar_turno(turno_id, fecha_hora=fh)  # también actualiza el evento de Google
+    texto = f"✅ Corregido: {_nombre_paciente(paciente_id)}, {_cuando_largo(fh)}."
+    if provisoria:
+        sb.table("pacientes").update({"activo": False}).eq("id", viejo_id).execute()
+        texto += f" Archivé la ficha provisoria «{provisoria}»."
+    return {"texto": texto}
+
+
+def _falsos_bloqueados() -> list:
+    """Pacientes «Bloqueado» que creó la importación, sin datos clínicos, con sus turnos activos."""
+    from agenda_fonoar import es_bloqueado
+    out = []
+    for p in _sb().table("pacientes").select("*").limit(5000).execute().data or []:
+        nombre = p.get("nombre_completo") or p.get("nombre") or ""
+        if p.get("activo") is False or not es_bloqueado(nombre) or not _ficha_vacia(p["id"]):
+            continue
+        turnos = [t for t in _sb().table("turnos").select("*").eq("paciente_id", p["id"]).execute().data or []
+                  if t.get("estado") != "cancelado"]
+        out.append({"id": p["id"], "nombre": nombre, "turnos": turnos})
+    return out
+
+
+def p_limpiar_bloqueados() -> dict:
+    falsos = _falsos_bloqueados()
+    if not falsos:
+        return {"error": "No hay pacientes «Bloqueado» para limpiar."}
+    n = sum(len(f["turnos"]) for f in falsos)
+    return {"resumen": f"Limpiar la agenda: archivar {len(falsos)} ficha(s) que no son pacientes "
+                       f"({', '.join(f['nombre'] for f in falsos)[:300]}) y cancelar sus {n} turno(s). "
+                       "Los horarios que todavía no pasaron quedan bloqueados."}
+
+
+def e_limpiar_bloqueados() -> dict:
+    falsos, sb = _falsos_bloqueados(), _sb()
+    nuevos = [{"id": secrets.token_hex(3), "inicio": a_ar(t["fecha_hora"]).isoformat(),
+               "fin": (a_ar(t["fecha_hora"]) + timedelta(minutes=int(t.get("duracion_min") or 30))).isoformat(),
+               "motivo": "Bloqueado en la agenda de Fonoar"}
+              for f in falsos for t in f["turnos"] if a_ar(t["fecha_hora"]) > _ahora()]
+    if nuevos:
+        config_guardar("bloqueos", _bloqueos() + nuevos)
+    for f in falsos:
+        for t in f["turnos"]:
+            sb.table("turnos").update({"estado": "cancelado"}).eq("id", t["id"]).execute()
+        sb.table("pacientes").update({"activo": False}).eq("id", f["id"]).execute()
+    return {"texto": f"✅ Listo: archivé {len(falsos)} ficha(s) falsa(s) y dejé {len(nuevos)} horario(s) bloqueado(s)."}
+
+
+ACCIONES.update({
+    "corregir_paciente_turno": (p_corregir_paciente, e_corregir_paciente,
+                                "El turno está a nombre de otro o de alguien mal cargado («el Javier de las 14 es "
+                                "Pineyro Javier»): lo pasa al paciente correcto y, si hace falta, cambia el horario. "
+                                "args: {turno_id (de agenda), paciente_id: el correcto (de buscar_paciente), "
+                                "fecha?: como la dijo, hora?: como la dijo}"),
+    "limpiar_bloqueados": (p_limpiar_bloqueados, e_limpiar_bloqueados,
+                           "Saca de la agenda los pacientes falsos «Bloqueado» que vinieron de Fonoar. args: {}"),
+})
+
+
 # ─── Cerebro ───────────────────────────────────────────────────────────
 
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -1946,7 +2116,13 @@ def _sistema() -> str:
         "sesión (o dicta la evolución), usá registrar_evolucion con el texto ordenado.\n"
         "- Lo que no está en la lista (borrar pacientes, editar fichas, cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
-        "- Si hay varios pacientes o turnos posibles, preguntá cuál.\n"
+        "- Si hay varios pacientes o turnos posibles, preguntá cuál, por nombre y horario.\n"
+        "- NUNCA le pidas ni le muestres a Matías un ID: no los ve en ningún lado. El turno_id sale de agenda y "
+        "el paciente_id de buscar_paciente o agenda; si no los tenés en este mensaje, volvé a consultarlos.\n"
+        "- Fonoar a veces manda nombres incompletos («Javier»). Si Matías aclara quién es y el turno ya está en "
+        "la agenda, usá corregir_paciente_turno. Si la agenda lo trae en 'sin_identificar', todavía NO tiene "
+        "turno: avisalo y, cuando aclare quién es, usá agendar_turno con esa fecha y hora, 30 minutos. No crees "
+        "un paciente nuevo sin nombre y apellido. «Bloqueado» no es un paciente: es un horario que no se toma.\n"
         "- PACIENTES Y ALUMNOS SON COSAS DISTINTAS. Un paciente clínico (voz) es atención fonoaudiológica; "
         "un alumno de canto toma clases (no es paciente, no tiene datos clínicos). En la agenda cada turno "
         "trae 'atencion'. Si Matías pregunta por pacientes, hablá solo de pacientes clínicos y mencioná las "
@@ -2015,6 +2191,9 @@ def _resultado_texto(datos) -> str:
     return texto if len(texto) <= 7000 else texto[:7000] + "…(recortado)"
 
 
+_PIDE_ID = re.compile(r"\b(?:turno|paciente)_id\b|\bIDs?\b|\bid\s+(?:del?\s+)?(?:turno|paciente)", re.UNICODE)
+
+
 def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = None, chat_id: str = "") -> str:
     """Bucle del asistente: decide herramientas hasta poder responder.
     Las acciones no se ejecutan: se validan y se agregan a `propuestas`."""
@@ -2022,10 +2201,18 @@ def pensar(pregunta: str, historial: list = None, llm=None, propuestas: list = N
     mensajes = [{"role": "system", "content": _sistema()}]
     mensajes += list(historial or [])
     mensajes.append({"role": "user", "content": pregunta})
+    corregido = False
     for _ in range(MAX_PASOS):
         decision = llm(mensajes)
         accion = decision.get("accion")
         nombre = decision.get("nombre")
+        if accion == "responder" and not corregido and _PIDE_ID.search(str(decision.get("texto") or "")):
+            corregido = True
+            mensajes.append({"role": "assistant", "content": json.dumps(decision, ensure_ascii=False)})
+            mensajes.append({"role": "user", "content":
+                             "(sistema) Matías no ve los ID: no se los pidas ni se los muestres. Buscalos vos con "
+                             "agenda y buscar_paciente; si hay dudas, preguntá por nombre, día u horario."})
+            continue
         if accion == "responder":
             return str(decision.get("texto") or "").strip() or "No tengo una respuesta para eso."
         if accion == "herramienta" and (nombre in HERRAMIENTAS or nombre in ACCIONES):
@@ -2359,7 +2546,8 @@ def texto_ejercicios(resto: str) -> str:
 
 def aviso_agenda_importada(resultado: dict) -> None:
     """Después de importar la agenda de Fonoar."""
-    if resultado.get("simulacion") or not resultado.get("turnos_nuevos"):
+    dudosos = resultado.get("sin_identificar") or []
+    if resultado.get("simulacion") or not (resultado.get("turnos_nuevos") or dudosos):
         return
     try:
         fecha = datetime.fromisoformat(resultado["fecha"]).strftime("%d/%m")
@@ -2371,6 +2559,12 @@ def aviso_agenda_importada(resultado: dict) -> None:
         tipo = TIPO_TURNO.get(d.get("tipo"), d.get("tipo"))
         os_txt = f", {d['obra_social']}" if d.get("obra_social") else ""
         lineas.append(f"• {d['hora']} {d['paciente']} ({tipo}{os_txt}){extra}")
+    if resultado.get("bloqueados"):
+        lineas.append(f"🚫 Horarios bloqueados: {', '.join(resultado['bloqueados'])}.")
+    for d in dudosos:
+        posibles = f" ¿Es {' o '.join(d['posibles'])}?" if d.get("posibles") else ""
+        lineas.append(f"❓ {d['hora']} «{d['paciente']}»: vino sin nombre completo y NO lo agendé.{posibles} "
+                      "Decime quién es y lo agendo.")
     nuevos = resultado.get("pacientes_nuevos") or 0
     if nuevos:
         lineas.append(f"Cargué {nuevos} paciente{'s' if nuevos > 1 else ''} nuevo{'s' if nuevos > 1 else ''} en la app.")

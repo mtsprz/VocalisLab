@@ -120,3 +120,55 @@ def test_horario_libre_no_es_paciente():
             "<tr><td>09:30</td><td>ALVAREZ YESICA TTO</td><td>IOMA</td><td></td></tr></table>")
     a = parsear_agenda(html, "Fonoar: Turnos del 28/10/2026 Mat: 7276")
     assert [t["nombre"] for t in a["turnos"]] == ["Alvarez Yesica"]
+
+
+BLOQUEADOS = ("<table><tr><td>09:00</td><td>--&gt; BLOQUEADO</td><td></td><td></td></tr>"
+              "<tr><td>09:30</td><td>→ Bloqueada</td><td></td><td></td></tr>"
+              "<tr><td>10:00</td><td></td><td>BLOQUEADO</td><td></td></tr>"
+              "<tr><td>13:30</td><td>JAVIER</td><td></td><td></td></tr>"
+              "<tr><td>14:00</td><td>-&gt; ALVAREZ YESICA TTO</td><td>IOMA</td><td></td></tr></table>")
+
+
+def _config(monkeypatch):
+    import asistente
+    config, avisos = {}, []
+    monkeypatch.setattr(asistente, "config_leer", lambda k, d=None: config.get(k, d))
+    monkeypatch.setattr(asistente, "config_guardar", lambda k, v: config.__setitem__(k, v) or True)
+    monkeypatch.setattr(asistente, "avisar", avisos.append)
+    return config, avisos
+
+
+def test_bloqueados_y_nombres_incompletos_no_son_pacientes(monkeypatch):
+    config, avisos = _config(monkeypatch)
+    config["bloqueos"] = [{"id": "propio", "inicio": "2027-01-04T00:00:00-03:00", "fin": "2027-01-05T00:00:00-03:00"}]
+    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}, {"id": "p2", "nombre_completo": "Yesica Alvarez"}])
+    agenda = lambda: parsear_agenda(BLOQUEADOS, "Fonoar: Turnos del 23/12/2026 Mat: 7276")
+    assert agenda()["bloqueados"] == ["09:00", "09:30", "10:00"]
+    r = importar_agenda(agenda(), sb=base)
+    assert r["pacientes_nuevos"] == 0 and len(base.tablas["pacientes"]) == 2
+    assert [t["paciente_id"] for t in base.tablas["turnos"]] == ["p2"]
+    assert r["sin_identificar"][0]["posibles"] == ["Pineyro Javier"]
+    assert "¿Es Pineyro Javier?" in avisos[0] and "NO lo agendé" in avisos[0] and "09:00, 09:30, 10:00" in avisos[0]
+    assert config["fonoar_sin_identificar"][0]["hora"] == "13:30"
+    # Si vuelve a llegar, no se duplican los bloqueos y se conserva el propio.
+    importar_agenda(agenda(), sb=base)
+    assert [b["id"] for b in config["bloqueos"]] == [
+        "propio", "fonoar-2026-12-23-0900", "fonoar-2026-12-23-0930", "fonoar-2026-12-23-1000"]
+    # Ya aclarado (turno de Javier a esa hora): no se vuelve a preguntar.
+    base.tablas["turnos"].append({"id": "t9", "paciente_id": "p1", "fecha_hora": "2026-12-23T13:30:00-03:00"})
+    assert importar_agenda(agenda(), sb=base)["sin_identificar"] == []
+
+
+def test_solo_bloqueados_y_simulacion(monkeypatch):
+    config, _ = _config(monkeypatch)
+    agenda = parsear_agenda("Turnos del 23/12/2026\n09:00\t→ BLOQUEADO\t\t")
+    assert agenda["bloqueados"] == ["09:00"] and not any("No se encontraron" in a for a in agenda["avisos"])
+    importar_agenda(agenda, simular=True, sb=_Base())
+    assert config == {}
+
+
+def test_alumno_de_canto_con_un_solo_nombre_ya_cargado(monkeypatch):
+    _config(monkeypatch)
+    base = _Base([{"id": "c1", "nombre_completo": "Juan", "tipo_atencion": "canto"}])
+    r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tCLASE DE CANTO JUAN\t\t"), sb=base)
+    assert r["turnos_nuevos"] == 1 and base.tablas["turnos"][0]["paciente_id"] == "c1"
