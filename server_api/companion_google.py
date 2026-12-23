@@ -31,6 +31,9 @@ router = APIRouter()
 
 # state -> (return_to, vence_epoch). Una sola instancia en Render: alcanza.
 _PENDIENTES: dict = {}
+# google_id -> email que Google confirmó en este proceso. Respaldo para entrar a
+# la web si la base no pudo guardar la cuenta (ver _registrar_cuenta).
+_EMAIL_CONFIRMADO: dict = {}
 _TTL = 600
 _RETURN_OK = re.compile(r"^(vocaliscompanion://auth|http://(localhost|127\.0\.0\.1):\d{2,5}(/[\w/-]*)?)$")
 
@@ -106,6 +109,7 @@ async def google_callback_companion(code: str, state: str) -> HTMLResponse:
         sb = _sb()
         if not sb:
             return _volver(return_to, error="sin_base")
+        _EMAIL_CONFIRMADO[gid] = email
         _registrar_cuenta(sb, gid, email, str(info.get("name", "") or ""))
         codigo = _codigo_google()
         exp = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
@@ -124,8 +128,13 @@ def _registrar_cuenta(sb, gid: str, email: str, nombre: str) -> None:
     try:
         r = sb.table("usuarios_google").select("google_id").eq("google_id", gid).execute()
         if not (r.data or []):
-            sb.table("usuarios_google").insert(
-                {"google_id": gid, "email": email, "name": nombre}).execute()
+            fila = {"google_id": gid, "email": email}
+            try:
+                sb.table("usuarios_google").insert({**fila, "name": nombre}).execute()
+            except Exception:
+                # Base con un esquema anterior, sin «name»: alcanza con el email.
+                traceback.print_exc()
+                sb.table("usuarios_google").insert(fila).execute()
     except Exception:
         traceback.print_exc()
 
@@ -311,7 +320,12 @@ def sesion_web_para_app(request: Request):
     dev = _dev_autorizado(request)
     gid = str(dev.get("profesional_google_id", "") or "")
     u = _leer_cuenta(gid)
-    email = str(u.get("email", "") or "")
+    # El email sale de la base o del login de Google recién hecho; nunca de la app.
+    email = str(u.get("email", "") or "") or _EMAIL_CONFIRMADO.get(gid, "")
+    if not email and not cuenta_autorizada(gid, email):
+        raise HTTPException(status_code=403, detail=(
+            "Cuenta no autorizada para Vocalis Lab: falta confirmar el email. "
+            "Entrá con Google otra vez"))
     if not gid or not cuenta_autorizada(gid, email):
         raise HTTPException(status_code=403, detail="Cuenta no autorizada para Vocalis Lab")
     return JSONResponse(content={"ok": True, "user": {
