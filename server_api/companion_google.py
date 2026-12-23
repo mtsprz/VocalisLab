@@ -284,6 +284,22 @@ async def turno_no_vino(turno_id: str, request: Request):
 
 # ─── Vocalis Lab como app: la web adentro, con un solo inicio de sesión ───
 
+def _leer_cuenta(gid: str) -> dict:
+    """Fila de la cuenta. Con «*» porque una base creada con un esquema anterior
+    puede no tener name/picture, y pedirlas por nombre hace fallar todo. Reintenta
+    una vez: la conexión con la base se corta si estuvo inactiva."""
+    for intento in (1, 2):
+        try:
+            r = _sb().table("usuarios_google").select("*").eq("google_id", gid).execute()
+            return (r.data or [{}])[0]
+        except Exception as e:
+            traceback.print_exc()
+            if intento == 2:
+                # Sin secretos: tipo y código del error de la base.
+                raise HTTPException(status_code=502, detail=(
+                    f"No se pudo leer la cuenta: {type(e).__name__} {getattr(e, 'code', '') or ''}").strip())
+
+
 @router.post("/api/companion/sesion-web")
 def sesion_web_para_app(request: Request):
     """Canjea el token del dispositivo por una sesión de la web, para que la
@@ -294,13 +310,7 @@ def sesion_web_para_app(request: Request):
     from sesion_web import cuenta_autorizada, emitir_token
     dev = _dev_autorizado(request)
     gid = str(dev.get("profesional_google_id", "") or "")
-    try:
-        r = _sb().table("usuarios_google").select("google_id, email, name, picture")\
-            .eq("google_id", gid).execute()
-    except Exception:
-        traceback.print_exc()
-        raise HTTPException(status_code=502, detail="No se pudo leer la cuenta")
-    u = (r.data or [{}])[0]
+    u = _leer_cuenta(gid)
     email = str(u.get("email", "") or "")
     if not gid or not cuenta_autorizada(gid, email):
         raise HTTPException(status_code=403, detail="Cuenta no autorizada para Vocalis Lab")

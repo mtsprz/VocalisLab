@@ -18,7 +18,12 @@ class _Consulta:
     def __init__(self, filas):
         self.filas = filas
 
-    def select(self, *_a):
+    def select(self, columnas="*"):
+        # Como Supabase: pedir una columna que no existe hace fallar la consulta.
+        if columnas != "*":
+            for c in columnas.split(","):
+                if any(c.strip() not in f for f in self.filas):
+                    raise RuntimeError("42703 column does not exist")
         return self
 
     def eq(self, campo, valor):
@@ -56,6 +61,25 @@ def test_entrega_una_sesion_valida(cliente):
     u = r.json()["user"]
     assert u["id"] == "g1" and u["email"] == EMAIL
     assert verificar_token(u["session_token"])["sub"] == "g1"
+
+
+def test_base_sin_columna_de_foto_igual_entra(cliente):
+    # La fila de prueba no tiene «picture», como una base con esquema anterior.
+    r = cliente.post("/api/companion/sesion-web")
+    assert r.status_code == 200 and r.json()["user"]["picture"] == ""
+
+
+def test_corte_momentaneo_de_la_base_se_reintenta(cliente, monkeypatch):
+    buena = _Base([{"google_id": "g1", "email": EMAIL}])
+    intentos = []
+
+    def _sb():
+        intentos.append(1)
+        if len(intentos) == 1:
+            raise ConnectionError("cortada")
+        return buena
+    monkeypatch.setattr(cg, "_sb", _sb)
+    assert cliente.post("/api/companion/sesion-web").status_code == 200
 
 
 def test_cuenta_fuera_de_la_lista_no_entra(cliente, monkeypatch):
