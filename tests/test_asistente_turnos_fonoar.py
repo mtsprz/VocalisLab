@@ -160,3 +160,13 @@ def test_no_le_pide_un_id_a_matias():
     assert A.pensar("reprogramá a Javier", llm=llm) == "¿Es Pineyro Javier?"
     assert "no ve los ID" in vistos[-1]
     assert not A._PIDE_ID.search("La idea es seguir; ¿a qué hora?")
+
+
+def test_clase_de_canto_sin_nombre_se_aclara_con_el_turno(base):
+    base.config["fonoar_sin_identificar"] = [
+        {"fecha": "2026-12-23", "hora": "17:00", "paciente": "Canto", "motivo": "Clase de canto"}]
+    assert "alumno" in A.h_agenda("2026-12-23")["sin_identificar"][0]["tipo"]
+    base.tablas["pacientes"].append({"id": "c", "nombre_completo": "Ana Paz", "tipo_atencion": "canto"})
+    base.tablas["turnos"].append({"id": "c1", "paciente_id": "c", "fecha_hora": "2026-12-23T17:00:00-03:00",
+                                  "motivo": "Clase de canto", "estado": "programado", "duracion_min": 30})
+    assert "sin_identificar" not in A.h_agenda("2026-12-23")

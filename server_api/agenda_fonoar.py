@@ -58,7 +58,9 @@ CODIGOS_TIPO = {
 }
 TIPO_TEXTO = {"terapia": "Tratamiento", "evaluacion": "Evaluación",
               "control": "Control", "primera_vez": "Primera vez"}
-PREFIJOS_MOTIVO = {"CLASE DE CANTO": "Clase de canto"}
+# «CANTO» en cualquier lugar = alumno de canto («CANTO JUAN SORACCO», «SORACCO JUAN
+# (CANTO)»). «DEL CANTO» es un apellido.
+_CANTO = re.compile(r"[(\[]?\b(?<!\bdel )(?:(?:clases?|alumn[oa]s?)\s+)?(?:de\s+)?(?<!\bdel )canto\b[)\]]?", re.IGNORECASE)
 OBRAS_CONOCIDAS = {
     "IOMA", "PAMI", "OSDE", "GALENO", "MEDIFE", "OSECAC", "IOSFA", "SWISS",
     "SANCOR", "OMINT", "UNION PERSONAL", "OSPE", "OSPRERA", "OSPACA", "OBSBA",
@@ -109,10 +111,9 @@ def interpretar_paciente(campo: str) -> dict:
     """'ALVAREZ YESICA TTO' → nombre, tipo y motivo."""
     texto = re.sub(r"\s+", " ", (campo or "").strip()).strip(_FLECHAS)
     motivo = ""
-    for prefijo, nombre_motivo in PREFIJOS_MOTIVO.items():
-        if texto.upper().startswith(prefijo + " "):
-            motivo, texto = nombre_motivo, texto[len(prefijo):].strip()
-            break
+    if _CANTO.search(texto):
+        motivo = "Clase de canto"
+        texto = re.sub(r"\s+", " ", _CANTO.sub(" ", texto)).strip(_FLECHAS + ":,.")
     palabras = texto.split()
     tipo = ""
     while palabras and palabras[-1].upper().strip(".") in CODIGOS_TIPO:
@@ -123,7 +124,8 @@ def interpretar_paciente(campo: str) -> dict:
     tipo = tipo or "control"
     if not motivo:
         motivo = TIPO_TEXTO.get(tipo, "Consulta de voz")
-    return {"nombre": _titulo(" ".join(palabras)), "tipo": tipo, "motivo": motivo,
+    nombre = _titulo(" ".join(palabras)) or ("Canto" if motivo == "Clase de canto" else "")
+    return {"nombre": nombre, "tipo": tipo, "motivo": motivo,
             "tipo_claro": tipo_claro or bool(motivo and motivo != TIPO_TEXTO.get(tipo)),
             "codigo_original": (campo or "").strip()}
 

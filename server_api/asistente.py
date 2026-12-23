@@ -282,10 +282,14 @@ def _sin_identificar(desde: str, hasta: str, activos: list) -> list:
             continue
         palabras = set(_norm(x.get("paciente")).split())
         dia = str(x["fecha"])
-        if any(palabras <= set(_norm(t.get("paciente")).split())
-               and dia_ar(t.get("fecha_hora_iso")) == dia for t in activos):
+        canto = x.get("motivo") == "Clase de canto"
+        if any(dia_ar(t.get("fecha_hora_iso")) == dia and (
+                palabras <= set(_norm(t.get("paciente")).split())
+                or (palabras == {"canto"} and str(t.get("atencion")).startswith("clase")
+                    and f"{a_ar(t['fecha_hora_iso']):%H:%M}" == x.get("hora"))) for t in activos):
             continue
-        out.append({"fecha": dia, "hora": x.get("hora"), "dice": x.get("paciente"), "tipo": x.get("tipo"),
+        out.append({"fecha": dia, "hora": x.get("hora"), "dice": x.get("paciente"),
+                    "tipo": "clase de canto (alumno, no es paciente)" if canto else x.get("tipo"),
                     "posibles": x.get("posibles") or []})
     return out
 
@@ -2121,7 +2125,8 @@ def _sistema() -> str:
         "el paciente_id de buscar_paciente o agenda; si no los tenés en este mensaje, volvé a consultarlos.\n"
         "- Fonoar a veces manda nombres incompletos («Javier»). Si Matías aclara quién es y el turno ya está en "
         "la agenda, usá corregir_paciente_turno. Si la agenda lo trae en 'sin_identificar', todavía NO tiene "
-        "turno: avisalo y, cuando aclare quién es, usá agendar_turno con esa fecha y hora, 30 minutos. No crees "
+        "turno: avisalo y, cuando aclare quién es, usá agendar_turno con esa fecha y hora, 30 minutos "
+        "(si es de canto, motivo «Clase de canto»). No crees "
         "un paciente nuevo sin nombre y apellido. «Bloqueado» no es un paciente: es un horario que no se toma.\n"
         "- PACIENTES Y ALUMNOS SON COSAS DISTINTAS. Un paciente clínico (voz) es atención fonoaudiológica; "
         "un alumno de canto toma clases (no es paciente, no tiene datos clínicos). En la agenda cada turno "
@@ -2563,7 +2568,8 @@ def aviso_agenda_importada(resultado: dict) -> None:
         lineas.append(f"🚫 Horarios bloqueados: {', '.join(resultado['bloqueados'])}.")
     for d in dudosos:
         posibles = f" ¿Es {' o '.join(d['posibles'])}?" if d.get("posibles") else ""
-        lineas.append(f"❓ {d['hora']} «{d['paciente']}»: vino sin nombre completo y NO lo agendé.{posibles} "
+        clase = " (clase de canto)" if d.get("motivo") == "Clase de canto" else ""
+        lineas.append(f"❓ {d['hora']} «{d['paciente']}»{clase}: vino sin nombre completo y NO lo agendé.{posibles} "
                       "Decime quién es y lo agendo.")
     nuevos = resultado.get("pacientes_nuevos") or 0
     if nuevos:

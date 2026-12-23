@@ -172,3 +172,17 @@ def test_alumno_de_canto_con_un_solo_nombre_ya_cargado(monkeypatch):
     base = _Base([{"id": "c1", "nombre_completo": "Juan", "tipo_atencion": "canto"}])
     r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tCLASE DE CANTO JUAN\t\t"), sb=base)
     assert r["turnos_nuevos"] == 1 and base.tablas["turnos"][0]["paciente_id"] == "c1"
+
+
+def test_canto_en_cualquier_lugar_es_alumno(monkeypatch):
+    for campo in ("CANTO JUAN SORACCO", "JUAN SORACCO CANTO", "JUAN SORACCO (CANTO)", "CLASE CANTO JUAN SORACCO",
+                  "JUAN SORACCO - CLASE DE CANTO", "ALUMNO DE CANTO: JUAN SORACCO", "-> Canto Juan Soracco"):
+        c = interpretar_paciente(campo)
+        assert (c["nombre"], c["motivo"], c["tipo_claro"]) == ("Juan Soracco", "Clase de canto", True), campo
+    d = interpretar_paciente("DEL CANTO MARIA TTO")
+    assert (d["nombre"], d["motivo"]) == ("Del Canto Maria", "Tratamiento")
+    config, avisos = _config(monkeypatch)
+    base = _Base()
+    r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tSORACCO JUAN CANTO\t\t\n10:00\tCANTO\t\t"), sb=base)
+    assert [p["tipo_atencion"] for p in base.tablas["pacientes"]] == ["canto"]
+    assert r["sin_identificar"][0]["paciente"] == "Canto" and "(clase de canto)" in avisos[0]
