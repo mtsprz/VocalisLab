@@ -185,4 +185,4 @@ def test_canto_en_cualquier_lugar_es_alumno(monkeypatch):
     base = _Base()
     r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tSORACCO JUAN CANTO\t\t\n10:00\tCANTO\t\t"), sb=base)
     assert [p["tipo_atencion"] for p in base.tablas["pacientes"]] == ["canto"]
-    assert r["sin_identificar"][0]["paciente"] == "Canto" and "(clase de canto)" in avisos[0]
+    assert r["sin_identificar"][0]["paciente"] == "Canto" and "10:00 «CANTO»" in avisos[0]

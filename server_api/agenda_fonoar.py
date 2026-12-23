@@ -93,18 +93,45 @@ def _obra_social(texto: str) -> str:
     return t.upper() if len(t) <= 6 else _titulo(t)
 
 
-_BLOQUEADO = re.compile(r"\bbloq(?:ue\w*)?\b", re.IGNORECASE)
-_FLECHAS = " -–—=<>→➜➔➡►▶»*•|"
+_FLECHAS = " -–—=<>→➜➔➡►▶»*•|()[]:,./"
+# Cada secretaria escribe distinto. Palabras que acompañan al nombre y no son parte de él:
+_RUIDO = set("""hoy viene vino paciente pac turno sobreturno horario hs hora horas reprogramado reprogramada reprog
+    reprograma cambio cambia cambiado cambiada trasladado trasladada adelantado adelantada confirmado confirmada conf
+    confirma recupera recuperacion reservado reservada nuevo nueva virtual presencial sesion bloqueado bloqueada
+    bloq bloqueo
+    """.split())
+# Palabras que muestran que es un comentario y no un nombre: se pregunta.
+_COMENTARIO = set("""lugar por con para ver llamar avisar aviso consultar cancelado cancelada cancela cancelo suspendido
+    suspendida suspende ausente falta falto no""".split())
+_BLOQUEADO = re.compile(r"\bbloq\w*", re.IGNORECASE)
+_NO_SE_TOMA = re.compile(
+    r"\bno\s+(?:se\s+)?(?:dar|tomar|toma|agendar|atender|atiende|disponible|citar)\b|\b(?:ocupad|reservad|cerrad)[oa]\b"
+    r"|\b(?:almuerzo|feriado|reunion|receso|descanso|licencia|vacaciones|pausa)\b", re.IGNORECASE)
+_HORA_SUELTA = re.compile(r"\b\d{1,2}(?:[:.]\d{2})?\s*(?:hs?|horas)\b|\b\d{1,2}[:.]\d{2}\b", re.IGNORECASE)
+
+
+def _palabras(texto: str) -> list:
+    """Palabras del nombre, sin horas sueltas ni aclaraciones de la secretaria."""
+    return [w for w in (p.strip(_FLECHAS) for p in _HORA_SUELTA.sub(" ", texto or "").split())
+            if w and _sin_tildes(w).lower() not in _RUIDO]
 
 
 def es_bloqueado(texto: str) -> bool:
-    """«→ BLOQUEADO»: Fonoar avisa que ese horario no se toma. No es un paciente."""
-    return bool(_BLOQUEADO.search(_sin_tildes(texto)))
+    """«→ BLOQUEADO», «NO DAR TURNO», «ALMUERZO»: el horario no se toma. No es un paciente."""
+    t = _sin_tildes(texto)
+    return bool(_BLOQUEADO.search(t)) or (
+        bool(_NO_SE_TOMA.search(t)) and not clave_nombre(" ".join(_palabras(_NO_SE_TOMA.sub(" ", t)))))
 
 
 def nombre_incompleto(nombre: str) -> bool:
-    """Falta el nombre o el apellido («Javier»): no alcanza para saber quién es."""
-    return len(clave_nombre(nombre)) < 2
+    """Falta el nombre o el apellido («Hoy Javier»): no alcanza para saber quién es."""
+    return len(clave_nombre(" ".join(_palabras(nombre)))) < 2
+
+
+def _es_comentario(nombre: str) -> bool:
+    palabras = nombre.split()
+    return (len(palabras) > 5 or bool(re.search(r"\d", nombre))
+            or any(_sin_tildes(w).lower() in _COMENTARIO for w in palabras))
 
 
 def interpretar_paciente(campo: str) -> dict:
@@ -114,7 +141,7 @@ def interpretar_paciente(campo: str) -> dict:
     if _CANTO.search(texto):
         motivo = "Clase de canto"
         texto = re.sub(r"\s+", " ", _CANTO.sub(" ", texto)).strip(_FLECHAS + ":,.")
-    palabras = texto.split()
+    palabras = _palabras(texto)
     tipo = ""
     while palabras and palabras[-1].upper().strip(".") in CODIGOS_TIPO:
         tipo = tipo or CODIGOS_TIPO[palabras.pop().upper().strip(".")]
@@ -127,7 +154,37 @@ def interpretar_paciente(campo: str) -> dict:
     nombre = _titulo(" ".join(palabras)) or ("Canto" if motivo == "Clase de canto" else "")
     return {"nombre": nombre, "tipo": tipo, "motivo": motivo,
             "tipo_claro": tipo_claro or bool(motivo and motivo != TIPO_TEXTO.get(tipo)),
+            "dudoso": nombre_incompleto(nombre) or _es_comentario(nombre),
             "codigo_original": (campo or "").strip()}
+
+
+def _mas(hora: str, minutos: int) -> str:
+    total = int(hora[:2]) * 60 + int(hora[3:]) + minutos
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _unir_clases(turnos: list, bloqueados: list) -> None:
+    """La clase de canto dura una hora y Fonoar la escribe en dos filas de media: la aclaración
+    en una y «bloqueado» (o la misma clase) en la otra. 11:00 bloqueado + 11:30 canto = 11 a 12."""
+    for t in list(turnos):
+        t["duracion_min"] = 30
+        if t["motivo"] != "Clase de canto" or t not in turnos:
+            continue
+        antes, despues = _mas(t["hora"], -30), _mas(t["hora"], 30)
+        misma = next((x for x in turnos if x is not t and x["hora"] == despues and x["motivo"] == t["motivo"]
+                      and (x["nombre"] == t["nombre"] or "Canto" in (x["nombre"], t["nombre"]))), None)
+        if misma:
+            if t["nombre"] == "Canto":
+                t.update({k: misma[k] for k in ("nombre", "dudoso", "codigo_original", "telefono", "obra_social")})
+            turnos[:] = [x for x in turnos if x is not misma]
+        elif antes in bloqueados:
+            bloqueados.remove(antes)
+            t["hora"] = antes
+        elif despues in bloqueados:
+            bloqueados.remove(despues)
+        elif any(x["hora"] == despues for x in turnos):
+            continue  # la media hora siguiente es de otra persona
+        t["duracion_min"] = 60
 
 
 MARCA_SIN_CODIGO = "Sin código EVAL/TTO"
@@ -230,7 +287,7 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
             continue
         hora = f"{int(mh.group(1)):02d}:{mh.group(2)}"
         campo = celdas[1] if len(celdas) > 1 else ""
-        if es_bloqueado(" ".join(celdas[1:])):
+        if es_bloqueado(" ".join(celdas[1:])) and not _CANTO.search(campo):
             bloqueados.append(hora)
             continue
         if not campo.strip():
@@ -250,6 +307,7 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         })
     if not fecha:
         avisos.append("No se encontró la fecha («Turnos del DD/MM/AAAA»): indicála a mano.")
+    _unir_clases(turnos, bloqueados)
     if bloqueados:
         avisos.append(f"Horarios bloqueados por Fonoar (no son pacientes): {', '.join(bloqueados)}.")
     elif not turnos:
@@ -303,6 +361,12 @@ def _actualizar_paciente(sb, pid: str, cambios: dict) -> list:
         return ["Falta correr la migración SQL: centro y obra social no se guardaron."]
 
 
+def _hora_ar(turno: dict) -> str:
+    from fechas import a_ar
+    dt = a_ar(turno.get("fecha_hora"))
+    return f"{dt:%H:%M}" if dt else ""
+
+
 MOTIVO_BLOQUEO = "Bloqueado en la agenda de Fonoar"
 
 
@@ -330,6 +394,13 @@ def _guardar_sin_identificar(fecha: str, items: list) -> None:
         config_guardar("fonoar_sin_identificar", lista)
 
 
+def nota_movida(notas: str) -> str:
+    """Una clase de la planilla movida deja de seguir a la planilla: si no, la lectura de
+    cada hora la devolvería al horario anterior."""
+    from planilla_canto import NOTA_PLANILLA
+    return (notas or "").replace(NOTA_PLANILLA, "Clase de canto de la planilla, con el horario cambiado")
+
+
 def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = False,
                     sb=None) -> dict:
     """Crea/actualiza pacientes y turnos de la agenda parseada."""
@@ -355,36 +426,73 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
         return [p for kk, ps in indice.items() for p in ps
                 if len(k) >= 2 and len(kk) >= 2 and (k <= kk or kk <= k)]
 
+    def turnos_del_dia(p) -> list:
+        """Turnos activos del paciente ese día."""
+        from fechas import dia_ar
+        return [x for x in sb.table("turnos").select("*").eq("paciente_id", p["id"]).execute().data or []
+                if dia_ar(x.get("fecha_hora")) == fecha and x.get("estado") != "cancelado"]
+
+    def para_mover(p, horas_mail=()) -> list:
+        """Los que siguen pendientes, presenciales, y a una hora que el mail no trae para esa persona."""
+        return [x for x in turnos_del_dia(p) if (x.get("estado") or "programado") in ("programado", "confirmado")
+                and str(x.get("modalidad") or "").upper() != "VIRTUAL" and "Evolución" not in (x.get("notas") or "")
+                and _hora_ar(x) not in horas_mail]
+
+    en_mail = [clave_nombre(x["nombre"]) for x in agenda.get("turnos") or [] if not x.get("dudoso")]
+
+    def posibles_de(t) -> list:
+        """Quién puede ser «Javier» o «clase de canto»: nunca alguien que ya está en el mail."""
+        clave, canto = clave_nombre(t["nombre"]), t.get("motivo") == "Clase de canto"
+        if _es_comentario(t["nombre"]) or not nombre_incompleto(t["nombre"]):
+            return []
+        out = [p for kk, ps in indice.items() for p in ps
+               if p.get("activo") is not False and (p.get("tipo_atencion") == "canto" or not canto)
+               and not any(kk <= m or m <= kk for m in en_mail)
+               and (clave == {"canto"} or (clave and clave <= kk and (canto or not nombre_incompleto(
+                   p.get("nombre_completo") or p.get("nombre") or ""))))]
+        return [p for p in out if para_mover(p)] if clave == {"canto"} else out
+
     resultado = {"fecha": fecha, "centro": centro, "simulacion": simular,
                  "pacientes_nuevos": 0, "pacientes_actualizados": 0,
-                 "turnos_nuevos": 0, "turnos_existentes": 0, "detalle": [],
+                 "turnos_nuevos": 0, "turnos_existentes": 0, "turnos_movidos": 0, "detalle": [],
                  "bloqueados": list(agenda.get("bloqueados") or []), "sin_identificar": [],
                  "avisos": list(agenda.get("avisos") or [])}
     for t in agenda.get("turnos") or []:
         item = {"hora": t["hora"], "paciente": t["nombre"], "tipo": t["tipo"], "motivo": t.get("motivo", ""),
                 "obra_social": t.get("obra_social", ""), "telefono": t.get("telefono", "")}
-        if nombre_incompleto(t["nombre"]):
-            # «Javier» a secas: no se crea un paciente ni se adivina cuál es.
-            clave = clave_nombre(t["nombre"])
-            canto = t.get("motivo") == "Clase de canto"
-            candidatos = [p for p in indice.get(clave, []) if canto and p.get("tipo_atencion") == "canto"]
-            if len(candidatos) != 1:
-                posibles = [p for kk, ps in indice.items() for p in ps
-                            if clave and clave < kk and p.get("activo") is not False]
-                ids = {p["id"] for p in posibles}
-                en_hora = (sb.table("turnos").select("*")
-                           .eq("fecha_hora", f"{fecha}T{t['hora']}:00-03:00").execute().data or [])
-                if any(x.get("paciente_id") in ids and x.get("estado") != "cancelado" for x in en_hora):
-                    resultado["turnos_existentes"] += 1  # ya se aclaró quién era
-                    continue
-                nombres = [p.get("nombre_completo") or p.get("nombre") for p in posibles][:5]
-                resultado["sin_identificar"].append(dict(item, posibles=nombres))
-                resultado["avisos"].append(
-                    f"{t['hora']} «{t['nombre']}»: falta nombre o apellido, no se agendó."
-                    + (f" ¿Es {' o '.join(nombres)}?" if nombres else ""))
+        fecha_hora = f"{fecha}T{t['hora']}:00-03:00"
+        duracion = t.get("duracion_min") or 30
+        candidatos = [] if t.get("dudoso") else buscar(t["nombre"])
+        if t.get("dudoso") and t.get("motivo") == "Clase de canto":
+            # Alumno que en la planilla figura solo con el nombre de pila.
+            exactos = [p for p in indice.get(clave_nombre(t["nombre"]), []) if p.get("tipo_atencion") == "canto"]
+            candidatos = exactos if len(exactos) == 1 else []
+        sin_datos = not (t.get("tipo_claro", True) or t.get("obra_social") or t.get("telefono"))
+        if not candidatos and (t.get("dudoso") or sin_datos):
+            # «Hoy Javier», un comentario o alguien desconocido sin ningún dato: no se crea un
+            # paciente ni se adivina; se propone y Matías confirma.
+            posibles = posibles_de(t)
+            ids = {p["id"] for p in posibles}
+            en_hora = sb.table("turnos").select("*").eq("fecha_hora", fecha_hora).execute().data or []
+            if any(x.get("paciente_id") in ids and x.get("estado") != "cancelado" for x in en_hora):
+                resultado["turnos_existentes"] += 1  # ya se aclaró quién era
                 continue
-        else:
-            candidatos = buscar(t["nombre"])
+            # Si uno solo tenía turno ese día a otra hora, lo más probable es que lo hayan cambiado.
+            movibles = [(p, m) for p, m in ((p, para_mover(p)) for p in posibles) if len(m) == 1]
+            propuesta = {}
+            if len(movibles) == 1:
+                posibles = [movibles[0][0]]
+                propuesta = {"paciente_id": posibles[0]["id"], "turno_id": movibles[0][1][0]["id"]}
+            elif len(posibles) == 1:
+                propuesta = {"paciente_id": posibles[0]["id"]}
+            nombres = [p.get("nombre_completo") or p.get("nombre") for p in posibles][:5]
+            original = t.get("codigo_original") or t["nombre"]
+            resultado["sin_identificar"].append(dict(item, posibles=nombres, original=original,
+                                                     propuesta=propuesta, duracion_min=duracion))
+            resultado["avisos"].append(
+                f"{t['hora']} «{original}»: no queda claro qué paciente es, no se agendó."
+                + (f" ¿Es {' o '.join(nombres)}?" if nombres else ""))
+            continue
         if len(candidatos) > 1:
             resultado["avisos"].append(
                 f"{t['hora']} {t['nombre']}: hay {len(candidatos)} pacientes parecidos; se usó el primero, revisalo.")
@@ -418,17 +526,26 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
                 })
                 resultado["avisos"] += avisos
                 indice.setdefault(clave_nombre(t["nombre"]), []).append(paciente)
-        fecha_hora = f"{fecha}T{t['hora']}:00-03:00"
-        ya = False
+        ya, mover = False, []
         if paciente and paciente.get("id"):
-            try:
-                ya = bool(sb.table("turnos").select("id").eq("paciente_id", paciente["id"])
-                          .eq("fecha_hora", fecha_hora).execute().data)
-            except Exception:
-                ya = False
+            horas_mail = {x["hora"] for x in agenda.get("turnos") or []
+                          if clave_nombre(x["nombre"]) == clave_nombre(t["nombre"])}
+            ya = any(_hora_ar(x) == t["hora"] for x in turnos_del_dia(paciente))
+            mover = [] if ya else para_mover(paciente, horas_mail)
         if ya:
             item["accion_turno"] = "existente"
             resultado["turnos_existentes"] += 1
+        elif len(mover) == 1:
+            # Ya tenía turno ese día a otra hora: se lo cambiaron, no es uno más.
+            item.update(accion_turno="movido", antes=_hora_ar(mover[0]))
+            resultado["turnos_movidos"] += 1
+            if mover[0].get("google_event_id"):
+                resultado["avisos"].append(f"{t['nombre']}: el evento de Google Calendar quedó a las {item['antes']}.")
+            if not simular:
+                sb.table("turnos").update({
+                    "fecha_hora": fecha_hora,
+                    "notas": f"{nota_movida(mover[0].get('notas'))} · Fonoar lo pasó de {item['antes']} a {t['hora']}",
+                }).eq("id", mover[0]["id"]).execute()
         else:
             item["accion_turno"] = "nuevo"
             resultado["turnos_nuevos"] += 1
@@ -443,7 +560,7 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
                 notas += f" · Original: {t.get('codigo_original', '')}"
                 sb.table("turnos").insert({
                     "paciente_id": paciente["id"], "fecha_hora": fecha_hora,
-                    "duracion_min": 30, "tipo": t["tipo"], "estado": "programado",
+                    "duracion_min": duracion, "tipo": t["tipo"], "estado": "programado",
                     "modalidad": "PRESENCIAL", "motivo": t["motivo"], "notas": notas,
                 }).execute()
         resultado["detalle"].append(item)

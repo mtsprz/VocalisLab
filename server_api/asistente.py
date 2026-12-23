@@ -280,15 +280,12 @@ def _sin_identificar(desde: str, hasta: str, activos: list) -> list:
     for x in config_leer("fonoar_sin_identificar") or []:
         if not desde <= str(x.get("fecha")) <= hasta:
             continue
-        palabras = set(_norm(x.get("paciente")).split())
-        dia = str(x["fecha"])
-        canto = x.get("motivo") == "Clase de canto"
-        if any(dia_ar(t.get("fecha_hora_iso")) == dia and (
-                palabras <= set(_norm(t.get("paciente")).split())
-                or (palabras == {"canto"} and str(t.get("atencion")).startswith("clase")
-                    and f"{a_ar(t['fecha_hora_iso']):%H:%M}" == x.get("hora"))) for t in activos):
-            continue
-        out.append({"fecha": dia, "hora": x.get("hora"), "dice": x.get("paciente"),
+        dia, canto = str(x["fecha"]), x.get("motivo") == "Clase de canto"
+        if any(dia_ar(t.get("fecha_hora_iso")) == dia
+               and f"{a_ar(t['fecha_hora_iso']):%H:%M}" == x.get("hora") for t in activos):
+            continue  # ya hay un turno a esa hora: se aclaró
+        out.append({"fecha": dia, "hora": x.get("hora"), "dice": x.get("original") or x.get("paciente"),
+                    "duracion_min": x.get("duracion_min") or 30,
                     "tipo": "clase de canto (alumno, no es paciente)" if canto else x.get("tipo"),
                     "posibles": x.get("posibles") or []})
     return out
@@ -889,7 +886,10 @@ def p_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
 
 
 def e_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
-    _actualizar_turno(turno_id, fecha_hora=_fecha_hora(fecha, hora))
+    from agenda_fonoar import nota_movida
+    notas = _turno(turno_id).get("notas")
+    _actualizar_turno(turno_id, fecha_hora=_fecha_hora(fecha, hora),
+                      **({"notas": nota_movida(notas)} if notas and nota_movida(notas) != notas else {}))
     return {"texto": f"✅ Turno reprogramado al {_cuando_largo(_fecha_hora(fecha, hora))}."}
 
 
@@ -2018,7 +2018,9 @@ def e_corregir_paciente(turno_id: str, paciente_id: str, fecha: str = "", hora: 
     sb.table("turnos").update({"paciente_id": paciente_id}).eq("id", turno_id).execute()
     fila = (sb.table("turnos").select("*").eq("id", turno_id).execute().data or [{}])[0]
     if cambia_hora or fila.get("google_event_id"):
-        _actualizar_turno(turno_id, fecha_hora=fh)  # también actualiza el evento de Google
+        from agenda_fonoar import nota_movida
+        _actualizar_turno(turno_id, fecha_hora=fh,  # también actualiza el evento de Google
+                          **({"notas": nota_movida(fila["notas"])} if cambia_hora and fila.get("notas") else {}))
     texto = f"✅ Corregido: {_nombre_paciente(paciente_id)}, {_cuando_largo(fh)}."
     if provisoria:
         sb.table("pacientes").update({"activo": False}).eq("id", viejo_id).execute()
@@ -2125,7 +2127,8 @@ def _sistema() -> str:
         "el paciente_id de buscar_paciente o agenda; si no los tenés en este mensaje, volvé a consultarlos.\n"
         "- Fonoar a veces manda nombres incompletos («Javier»). Si Matías aclara quién es y el turno ya está en "
         "la agenda, usá corregir_paciente_turno. Si la agenda lo trae en 'sin_identificar', todavía NO tiene "
-        "turno: avisalo y, cuando aclare quién es, usá agendar_turno con esa fecha y hora, 30 minutos "
+        "turno: avisalo y, cuando aclare quién es, si ese paciente ya tenía turno ese día a otra hora usá "
+        "reprogramar_turno (se lo cambiaron); si no, agendar_turno con esa fecha, hora y duración "
         "(si es de canto, motivo «Clase de canto»). No crees "
         "un paciente nuevo sin nombre y apellido. «Bloqueado» no es un paciente: es un horario que no se toma.\n"
         "- PACIENTES Y ALUMNOS SON COSAS DISTINTAS. Un paciente clínico (voz) es atención fonoaudiológica; "
@@ -2285,12 +2288,12 @@ def _agrupar(propuestas: list) -> dict:
     return {"acciones": propuestas, "resumen": f"Son {len(propuestas)} cosas:\n{resumen}"}
 
 
-def proponer(chat_id: str, propuesta: dict, texto: str = "") -> None:
+def proponer(chat_id: str, propuesta: dict, texto: str = "", minutos: int = 30) -> None:
     """Guarda la acción y muestra el detalle con botones Confirmar/Cancelar."""
     pid = secrets.token_hex(3)
     acciones = [{"nombre": a["nombre"], "args": a.get("args") or {}, "resumen": a.get("resumen", "")}
                 for a in (propuesta.get("acciones") or [propuesta])]
-    _pend_poner(chat_id, {"id": pid, "vence": time.time() + 1800, "resumen": propuesta["resumen"],
+    _pend_poner(chat_id, {"id": pid, "vence": time.time() + minutos * 60, "resumen": propuesta["resumen"],
                           "acciones": acciones})
     cuerpo = (texto.strip() + "\n\n" if texto.strip() else "") + f"📝 {propuesta['resumen']}"
     _tg("sendMessage", {"chat_id": chat_id, "text": cuerpo[:3900], "disable_web_page_preview": True,
@@ -2306,7 +2309,7 @@ def resolver_pendiente(chat_id: str, confirmar: bool, pid: str = "") -> dict:
         return {"texto": "Esa acción ya no está pendiente."}
     _pend_poner(chat_id, None)
     if pend.get("vence", 0) < time.time():
-        return {"texto": "La propuesta venció (30 min). Pedímela de nuevo."}
+        return {"texto": "La propuesta venció. Pedímela de nuevo."}
     if not confirmar:
         return {"texto": "Cancelado, no cambié nada."}
     acciones = pend.get("acciones") or [{"nombre": pend.get("nombre"), "args": pend.get("args") or {},
@@ -2549,10 +2552,30 @@ def texto_ejercicios(resto: str) -> str:
 
 # ─── Avisos proactivos ─────────────────────────────────────────────────
 
+def _propuesta_fonoar(d: dict, fecha: str) -> dict:
+    """Acción para confirmar cuando se sabe quién puede ser «Hoy Javier»: mover el turno que ya
+    tenía ese día o, si no tenía, agendarlo. {} si no hay una única opción."""
+    p = d.get("propuesta") or {}
+    if p.get("turno_id"):
+        nombre, args = "reprogramar_turno", {"turno_id": p["turno_id"], "fecha": fecha, "hora": d["hora"]}
+    elif p.get("paciente_id"):
+        nombre, args = "agendar_turno", {"paciente_id": p["paciente_id"], "fecha": fecha, "hora": d["hora"],
+                                         "duracion_min": d.get("duracion_min") or 30, "tipo": d.get("tipo") or "control",
+                                         "motivo": d.get("motivo") or "Consulta de Voz"}
+    else:
+        return {}
+    try:
+        res = ACCIONES[nombre][0](**args)
+    except Exception:
+        return {}
+    return {"nombre": nombre, "args": args, "resumen": res["resumen"]} if res.get("resumen") else {}
+
+
 def aviso_agenda_importada(resultado: dict) -> None:
     """Después de importar la agenda de Fonoar."""
     dudosos = resultado.get("sin_identificar") or []
-    if resultado.get("simulacion") or not (resultado.get("turnos_nuevos") or dudosos):
+    if resultado.get("simulacion") or not (
+            resultado.get("turnos_nuevos") or resultado.get("turnos_movidos") or dudosos):
         return
     try:
         fecha = datetime.fromisoformat(resultado["fecha"]).strftime("%d/%m")
@@ -2561,16 +2584,23 @@ def aviso_agenda_importada(resultado: dict) -> None:
     lineas = [f"Llegó la agenda de Fonoar del {fecha}: {len(resultado.get('detalle') or [])} turnos."]
     for d in resultado.get("detalle") or []:
         extra = " · NUEVO" if d.get("accion_paciente") == "nuevo" else ""
+        if d.get("accion_turno") == "movido":
+            extra += f" · lo pasé de las {d['antes']}"
         tipo = TIPO_TURNO.get(d.get("tipo"), d.get("tipo"))
         os_txt = f", {d['obra_social']}" if d.get("obra_social") else ""
         lineas.append(f"• {d['hora']} {d['paciente']} ({tipo}{os_txt}){extra}")
     if resultado.get("bloqueados"):
         lineas.append(f"🚫 Horarios bloqueados: {', '.join(resultado['bloqueados'])}.")
+    propuestas = []
     for d in dudosos:
-        posibles = f" ¿Es {' o '.join(d['posibles'])}?" if d.get("posibles") else ""
-        clase = " (clase de canto)" if d.get("motivo") == "Clase de canto" else ""
-        lineas.append(f"❓ {d['hora']} «{d['paciente']}»{clase}: vino sin nombre completo y NO lo agendé.{posibles} "
-                      "Decime quién es y lo agendo.")
+        linea = f"❓ {d['hora']} «{d.get('original') or d['paciente']}»: no queda claro quién es y NO lo agendé."
+        prop = _propuesta_fonoar(d, resultado.get("fecha", ""))
+        if prop:
+            propuestas.append(prop)
+            linea += f" Creo que es {d['posibles'][0]}: abajo te dejo el cambio para confirmar."
+        else:
+            linea += (f" ¿Es {' o '.join(d['posibles'])}?" if d.get("posibles") else "") + " Decime quién es y lo agendo."
+        lineas.append(linea)
     nuevos = resultado.get("pacientes_nuevos") or 0
     if nuevos:
         lineas.append(f"Cargué {nuevos} paciente{'s' if nuevos > 1 else ''} nuevo{'s' if nuevos > 1 else ''} en la app.")
@@ -2582,6 +2612,9 @@ def aviso_agenda_importada(resultado: dict) -> None:
                       "¿Por qué sesión van? Decime, por ejemplo, «Yesica va por la 4ª» y llevo la cuenta.")
     lineas.append("A las 7:30 de ese día te mando el repaso de cada paciente.")
     avisar("\n".join(lineas))
+    if propuestas and chat_vinculado():
+        # La agenda llega de noche: hasta la mañana siguiente para confirmar.
+        proponer(chat_vinculado(), _agrupar(propuestas), "Si es así, confirmame:", minutos=14 * 60)
 
 
 def aviso_clases_canto(res: dict) -> None:
