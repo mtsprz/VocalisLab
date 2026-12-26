@@ -5,7 +5,7 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server_api"))
 
-from planilla_canto import clases_proximas, importar_planilla, parsear_planilla  # noqa: E402
+from planilla_canto import NOTA_PLANILLA, clases_proximas, importar_planilla, parsear_planilla  # noqa: E402
 
 FILAS = [
     ["DÍA", "HORA", "ALUMNOS", "EDAD", "DNI", "CELULAR", "EMAIL", "NOVIEMBRE", "DICIEMBRE"],
@@ -168,3 +168,22 @@ def test_nombre_completado_en_la_planilla_es_el_mismo_alumno_y_no_pisa_su_repert
     assert martas[0]["datos_canto"]["repertorio"][0]["titulo"] == "Zamba para olvidar"
     assert martas[0]["datos_canto"]["edad"] == "60"
     assert any("ahora figura como Marta Mandarano" in c for c in r["cambios"])
+
+
+def test_libre_escrito_en_la_planilla_no_es_un_alumno():
+    for texto in ("Libreeeeee", "LIBRE", "libre x hoy", "Bloqueado", "---"):
+        filas = [list(f) for f in FILAS]
+        filas[3][2] = texto
+        alumnos = parsear_planilla(filas, hoy=HOY)["alumnos"]
+        assert len(alumnos) == 2 and texto.lower() not in [a["nombre"].lower() for a in alumnos]
+
+
+def test_un_libre_ya_cargado_deja_de_tener_clases():
+    """El «Libreeeeee» que entró como alumno: sus clases futuras se cancelan y no se crean más."""
+    base = _Base(pacientes=[{"id": "p-libre", "nombre_completo": "Libreeeeee", "tipo_atencion": "canto"}],
+                 turnos=[{"id": "t1", "paciente_id": "p-libre", "fecha_hora": "2026-11-25T17:00:00-03:00",
+                          "estado": "programado", "notas": NOTA_PLANILLA}])
+    filas = [list(f) for f in FILAS]
+    filas[3][2] = "Libreeeeee"
+    importar_planilla(parsear_planilla(filas, hoy=HOY), sb=base, hoy=HOY)
+    assert _clases(base, "p-libre") == [("2026-11-25T17:00:00-03:00", "cancelado")]

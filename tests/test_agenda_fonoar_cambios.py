@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server_api"))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import asistente as A  # noqa: E402
-from agenda_fonoar import es_bloqueado, importar_agenda, interpretar_paciente, parsear_agenda  # noqa: E402
+from agenda_fonoar import es_bloqueado, es_libre, importar_agenda, interpretar_paciente, parsear_agenda  # noqa: E402
 from planilla_canto import NOTA_PLANILLA  # noqa: E402
 from test_agenda_fonoar import _Base  # noqa: E402
 
@@ -147,3 +147,17 @@ def test_reprogramar_por_el_bot_suelta_la_clase_de_la_planilla(monkeypatch):
     monkeypatch.setattr(A, "_actualizar_turno", lambda i, **c: cambios.update(c))
     A.e_reprogramar("t1", DIA, "11:00")
     assert "planilla de alumnos de canto" not in cambios["notas"] and "T11:00" in cambios["fecha_hora"]
+
+
+@pytest.mark.parametrize("texto", ["LIBRE", "LIBRE X HOY", "Libreeeeee", "---> LIBRE", "libre por hoy", "HORARIO LIBRE",
+                                   "Turno disponible", "LIBRE 14:30 HS", "LIIBREE", "VACIO", "---"])
+def test_horario_libre_no_crea_paciente_ni_turno(texto):
+    base = _Base()
+    importar_agenda(_mail(("14:30", texto, ""), ("15:00", "PEREZ ANA TTO", "IOMA")), sb=base)
+    assert [p["nombre_completo"] for p in base.tablas["pacientes"]] == ["Perez Ana"]
+    assert len(base.tablas["turnos"]) == 1
+
+
+@pytest.mark.parametrize("texto", ["LIBRERO ANA", "LIBRE JUAN PEREZ", "PEREZ LIBERTAD", "HOY JAVIER", "CLASE DE CANTO", ""])
+def test_un_nombre_no_es_un_horario_libre(texto):
+    assert not es_libre(texto)

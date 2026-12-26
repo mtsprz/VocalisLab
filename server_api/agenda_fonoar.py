@@ -123,6 +123,21 @@ def es_bloqueado(texto: str) -> bool:
         bool(_NO_SE_TOMA.search(t)) and not clave_nombre(" ".join(_palabras(_NO_SE_TOMA.sub(" ", t)))))
 
 
+_LIBRE = re.compile(r"l+i+b+r+e+s*|disponibles?|vaci[oa]s?")
+_RELLENO_LIBRE = set("""por x para hoy manana tarde este esta semana dia miercoles horario horarios hora horas hs h a de
+    turno turnos lugar espacio clase canto""".split())
+
+
+def es_libre(texto: str) -> bool:
+    """«LIBRE X HOY», «Libreeeeee», «HORARIO DISPONIBLE», «---»: nadie tomó el horario.
+    Si además queda un nombre («LIBRE JUAN PEREZ», «LIBRERO ANA») no lo es."""
+    palabras = re.findall(r"[a-z]+", _sin_tildes(texto or "").lower())
+    if not palabras:
+        return bool(re.fullmatch(r"\s*[-–—_.]+\s*", texto or ""))
+    return (any(_LIBRE.fullmatch(w) for w in palabras)
+            and all(_LIBRE.fullmatch(w) or w in _RELLENO_LIBRE for w in palabras))
+
+
 def nombre_incompleto(nombre: str) -> bool:
     """Falta el nombre o el apellido («Hoy Javier»): no alcanza para saber quién es."""
     return len(clave_nombre(" ".join(_palabras(nombre)))) < 2
@@ -293,7 +308,7 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         if not campo.strip():
             avisos.append(f"{hora}: fila sin paciente, se omitió.")
             continue
-        if re.fullmatch(r"(?:HORARIO\s+)?LIBRE+\W*|DISPONIBLE\W*|-+", campo.strip(), re.IGNORECASE):
+        if es_libre(campo):
             continue  # horario libre, no es un paciente
         datos = interpretar_paciente(campo)
         if not datos["nombre"]:

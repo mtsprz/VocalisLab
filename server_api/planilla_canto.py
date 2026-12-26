@@ -83,6 +83,7 @@ def _reemplazos(texto: str, anio: int) -> list:
 
 def parsear_planilla(filas: list, hoy: date = None) -> dict:
     """filas: valores de la pestaña (lista de listas de texto)."""
+    from agenda_fonoar import es_bloqueado, es_libre
     hoy = hoy or __import__("fechas").hoy_ar()
     alumnos, liquidacion, mes_liq = [], [], ""
     idx = None
@@ -119,8 +120,8 @@ def parsear_planilla(filas: list, hoy: date = None) -> dict:
             if d in dn:
                 dia_actual = n
                 break
-        if not nombre:
-            continue  # horario libre
+        if not nombre or es_libre(nombre) or es_bloqueado(nombre):
+            continue  # horario libre o bloqueado («Libreeeeee»): no es un alumno
         hora = _hora(col("hora"))
         pagos = {m.capitalize(): celdas[i] for m in MESES
                  for nom, i in idx.items() if nom == m and i < len(celdas) and celdas[i]}
