@@ -797,7 +797,8 @@ def _controles_fecha(fh: str) -> str:
     """Avisos que se muestran en la confirmación (no bloquean salvo el pasado)."""
     dt = a_ar(fh)
     if dt < _ahora() - timedelta(minutes=5):
-        raise ValueError(f"El {largo(dt)} a las {dt:%H:%M} ya pasó. ¿Qué fecha es?")
+        raise ValueError(f"El {largo(dt)} a las {dt:%H:%M} ya pasó. ¿Qué fecha es? "
+                         "(Si la sesión ya se hizo y falta registrarla, usá agregar_sesion.)")
     avisos = []
     if dt.weekday() == 6:
         avisos.append("es domingo")
@@ -1677,8 +1678,8 @@ def p_evolucion(paciente_id: str, texto: str, turno_id: str = "", marcar_realiza
         return {"error": "Falta el texto de la evolución."}
     t = _turno_para_evolucion(paciente_id, turno_id)
     if not t:
-        return {"error": "Ese paciente no tuvo turno en los últimos 3 días: preguntá a qué turno va, "
-                         "o agendalo primero."}
+        return {"error": "Ese paciente no tuvo turno en los últimos 3 días: preguntá a qué turno va; si "
+                         "la sesión se hizo y no figura, usá agregar_sesion con la nota."}
     nombre = (t.get("pacientes") or {}).get("nombre_completo") or _nombre_paciente(paciente_id)
     extra = " y marcarlo como realizado" if marcar_realizado and t.get("estado") in ("programado", "confirmado") else ""
     return {"resumen": f"Guardar la evolución de {nombre} en el turno del {_fecha_txt(t['fecha_hora'])}{extra}:\n"
@@ -2145,7 +2146,7 @@ def _dia_pasado(texto) -> str:
 
 def _edicion(datos: dict) -> dict:
     out = {}
-    for k in ("estado", "motivo", "desde", "fecha_evaluacion", "fecha_inicio", "hechas", "plan"):
+    for k in ("estado", "motivo", "desde", "evaluada_por", "fecha_evaluacion", "fecha_inicio", "hechas", "plan"):
         v = datos.get(k)
         if v is None or v == "":
             continue
@@ -2175,7 +2176,7 @@ def p_corregir_seguimiento(paciente_id: str, **datos) -> dict:
     s = r["sesiones"]
     return {"resumen": f"Corregir el seguimiento de {p.get('nombre_completo')}. Queda así:\n"
                        f"• Estado: {r['nombre_estado']}{' (automático)' if r['automatico'] else ''}\n"
-                       f"• Evaluación: {_dd(r['ultima_evaluacion'])}\n"
+                       f"• Evaluación: {('la hizo ' + r['evaluada_por']) if r['evaluada_por'] else _dd(r['ultima_evaluacion'])}\n"
                        f"• Inicio del tratamiento: {_dd(r['inicio_tratamiento'])}\n"
                        f"• Sesiones: {s['hechas']} de {s['plan']}"}
 
@@ -2255,8 +2256,38 @@ def e_archivar_paciente(paciente_id: str, reactivar: bool = False) -> dict:
 def h_notas_sesiones(paciente_id: str) -> dict:
     from notas_sesion import listar
     r = listar(paciente_id, _sb())
-    return {"paciente": r["paciente"], "sesiones": [
+    return {"paciente": r["paciente"],
+            "grabaciones_sin_sesion_registrada": [_dd(g["fecha"]) for g in r["grabaciones_sin_turno"][:5]], "sesiones": [
         {k: s[k] for k in ("turno_id", "fecha_hora", "etiqueta", "condicion", "notas")} for s in r["sesiones"][:15]]}
+
+
+def _sesion_pasada(paciente_id: str, fecha: str, hora: str = "") -> tuple:
+    from fechas import resolver_hora
+    from notas_sesion import hora_habitual
+    h = resolver_hora(hora) if str(hora or "").strip() else hora_habitual(paciente_id, _sb())
+    if not h:
+        raise ValueError("¿A qué hora fue?")
+    return _dia_pasado(fecha), h
+
+
+def p_agregar_sesion(paciente_id: str, fecha: str, hora: str = "", tipo: str = "tratamiento", nota: str = "") -> dict:
+    from notas_sesion import validar_sesion
+    p = _clinico(paciente_id)
+    if not p:
+        return {"error": "Paciente inexistente o alumno de canto: buscalo con buscar_paciente."}
+    try:
+        cuando, (_t, motivo) = validar_sesion(paciente_id, *_sesion_pasada(paciente_id, fecha, hora), tipo, _sb())
+    except ValueError as e:
+        return {"error": str(e)}
+    return {"resumen": f"Registrar una sesión que faltaba de {p.get('nombre_completo')}: {_cuando_largo(cuando)}, "
+                       f"{motivo.lower()}, asistió{'' if hora else ' (la hora es la de su último turno)'}."
+                       + (f"\nNota: {str(nota).strip()[:1500]}" if str(nota or "").strip() else "")}
+
+
+def e_agregar_sesion(paciente_id: str, fecha: str, hora: str = "", tipo: str = "tratamiento", nota: str = "") -> dict:
+    from notas_sesion import agregar_sesion
+    agregar_sesion(paciente_id, *_sesion_pasada(paciente_id, fecha, hora), tipo, nota, "bot", _sb())
+    return {"texto": f"✅ Sesión registrada para {_nombre_paciente(paciente_id)}."}
 
 
 def h_borrador_nota(paciente_id: str) -> dict:
@@ -2304,8 +2335,13 @@ ACCIONES.update({
                              "Corrige a mano lo que la app calculó mal (error de la agenda): args: {paciente_id, "
                              "fecha_evaluacion?, fecha_inicio? (inicio del tratamiento), hechas? (sesiones hechas "
                              "hasta hoy), plan? (total), estado?: 'evaluacion'|'tratamiento'|'reevaluacion'|'apto'|"
-                             "'alta', desde? (fecha de ese estado), motivo?}. Fechas COMO LAS DIJO. 'automatico' en "
+                             "'alta', desde? (fecha de ese estado), motivo?, evaluada_por? (quién la evaluó, si llegó "
+                             "derivada por un colega directo a tratamiento)}. Fechas COMO LAS DIJO. 'automatico' en "
                              "un campo lo devuelve al cálculo automático. Solo los campos que él nombró."),
+    "agregar_sesion": (p_agregar_sesion, e_agregar_sesion,
+                       "Registra una sesión YA HECHA que no vino en la agenda («a Claudia la vi el miércoles y no "
+                       "figura»). args: {paciente_id, fecha: COMO LA DIJO, hora?: vacía = la de su último turno, tipo?: "
+                       "'tratamiento'|'evaluacion'|'control'|'apto', nota?}. Para una fecha futura usá agendar_turno."),
     "tipo_turno": (p_tipo_turno, e_tipo_turno, "Corrige qué es UN turno: args: {turno_id, tipo: "
                                                f"uno de {list(TIPOS_CORREGIBLES)}}}"),
     "corregir_ficha": (p_corregir_ficha, e_corregir_ficha,

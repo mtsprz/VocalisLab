@@ -77,7 +77,7 @@ def _pasadas(sesiones: list) -> list:
     return [s for s in sesiones if s["condicion"] in ("asistió", "sin confirmar")]
 
 
-def estado_automatico(tr: dict, previas=None) -> str:
+def estado_automatico(tr: dict, previas=None, evaluada_por: str = "") -> str:
     a = tr["actual"]
     vigentes = [s for s in tr["sesiones"] if s["condicion"] not in ("faltó", "canceló")]
     if vigentes and vigentes[-1].get("apto"):
@@ -88,6 +88,8 @@ def estado_automatico(tr: dict, previas=None) -> str:
         if any(s["numero"] for s in hechas):
             return "tratamiento"
         return "reevaluacion" if ciclo >= 2 else "evaluacion"
+    if evaluada_por:
+        return "tratamiento"  # llegó derivada, ya evaluada por un colega
     # Sin evaluación registrada: la primera visita cuenta como evaluación.
     return "tratamiento" if previas or len(hechas) > 1 else "evaluacion"
 
@@ -98,7 +100,7 @@ def _ultimo_ciclo(sesiones: list) -> int:
 
 def resumen(p: dict, tr: dict, conf: dict) -> dict:
     a, ses = tr["actual"], tr["sesiones"]
-    auto = estado_automatico(tr, conf.get("previas"))
+    auto = estado_automatico(tr, conf.get("previas"), conf.get("evaluada_por") or "")
     estado = conf.get("estado") if conf.get("estado") in ESTADOS else auto
     pasadas = _pasadas(ses)
     if estado == "apto":
@@ -118,6 +120,7 @@ def resumen(p: dict, tr: dict, conf: dict) -> dict:
                            a["evaluacion_fecha"]),
         "ultima_evaluacion": a["evaluacion_fecha"],
         "inicio_tratamiento": a["inicio_tratamiento_fecha"],
+        "evaluada_por": conf.get("evaluada_por") or "",
         "corregido": [c for c in ("fecha_evaluacion", "fecha_inicio", "cuenta") if conf.get(c)],
         "sesiones": {**cuenta, "sin_confirmar": a["sin_confirmar"], "faltas": a["faltas"],
                      "canceladas": a["canceladas"]},
@@ -206,6 +209,8 @@ def calcular_edicion(pid: str, datos: dict, sb=None) -> tuple:
         cambios["fecha_evaluacion"] = _dia(datos["fecha_evaluacion"], "Evaluación")
     if "fecha_inicio" in datos:
         cambios["fecha_inicio"] = _dia(datos["fecha_inicio"], "Inicio del tratamiento")
+    if "evaluada_por" in datos:
+        cambios["evaluada_por"] = re.sub(r"\s+", " ", str(datos["evaluada_por"] or "")).strip()[:120]
     if datos.get("plan") not in (None, ""):
         cambios["plan"] = _entero(datos["plan"], "Total de sesiones", 1, 60)
     if "hechas" in datos:
@@ -282,7 +287,7 @@ async def cambiar_estado(pid: str, request: Request):
 
 @router.put("/api/pacientes/{pid}/seguimiento")
 async def corregir_seguimiento(pid: str, request: Request):
-    """{estado?, motivo?, desde?, fecha_evaluacion?, fecha_inicio?, hechas?, plan?}: solo lo que cambia;
+    """{estado?, motivo?, desde?, fecha_evaluacion?, evaluada_por?, fecha_inicio?, hechas?, plan?}: solo lo que cambia;
     "" vuelve a lo automático."""
     try:
         return editar_seguimiento(pid, await request.json() or {})

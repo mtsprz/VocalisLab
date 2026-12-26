@@ -10,14 +10,18 @@ guarda nada hasta que Matías lo aprueba.
 """
 import json
 import re
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 
 from estado_paciente import DATOS, _paciente, limpiar_datos
-from fechas import ahora_ar, dia_ar
-from tratamiento import _sb, etiqueta, tratamiento_paciente
+from fechas import a_ar, ahora_ar, dia_ar
+from tratamiento import MOTIVO_APTO, _sb, etiqueta, tratamiento_paciente
 
 router = APIRouter()
+
+TIPOS_SESION = {"tratamiento": ("terapia", "Tratamiento"), "evaluacion": ("evaluacion", "Evaluación"),
+                "control": ("control", "Control"), "apto": ("evaluacion", MOTIVO_APTO)}
 
 SELLO = re.compile(r"^\[(\d{2}/\d{2} \d{2}:\d{2}) · ([^\]\n]+)\] ?", re.M)
 ORIGEN = {"A mano": "mano", "Telegram": "bot", "Evolución": "bot", "Grabación": "grabacion"}
@@ -88,6 +92,7 @@ def listar(pid: str, sb=None) -> dict:
                                    for n in separar(notas.get(s["turno_id"]))],
                          "grabaciones": gs})
     return {"paciente": p.get("nombre_completo"), "sesiones": sesiones,
+            "hora_habitual": f"{a_ar(tr['sesiones'][-1]['fecha_hora']):%H:%M}" if tr["sesiones"] else "",
             "grabaciones_sin_turno": [g for g in grab if g["id"] not in usadas]}
 
 
@@ -97,7 +102,7 @@ def agregar(pid: str, turno_id: str, texto: str, origen: str = "mano", sb=None) 
     if not texto:
         raise ValueError("La nota está vacía.")
     t = _turno_del_paciente(pid, turno_id, sb)
-    rotulo = "Grabación" if origen == "grabacion" else "A mano"
+    rotulo = {"grabacion": "Grabación", "bot": "Telegram"}.get(origen, "A mano")
     previo = (t.get("notas") or "").rstrip()
     _guardar(t, (previo + "\n\n" if previo else "") + f"[{ahora_ar():%d/%m %H:%M} · {rotulo}] {texto}", sb)
     return listar(pid, sb)
@@ -120,6 +125,48 @@ def editar(pid: str, turno_id: str, indice: int, texto: str, antes: str, sb=None
     base = n["rotulo"].split(" · ")[0]
     n["crudo"] = f"[{n['sello']} · {base} · corregida {ahora_ar():%d/%m}] {texto}\n\n"
     _guardar(t, "".join(x["crudo"] for x in partes).rstrip(), sb)
+    return listar(pid, sb)
+
+
+def hora_habitual(pid: str, sb=None) -> str:
+    """HH:MM de su último turno: para proponerla en una sesión que faltó registrar."""
+    ses = tratamiento_paciente(pid, sb or _sb())["sesiones"]
+    return f"{a_ar(ses[-1]['fecha_hora']):%H:%M}" if ses else ""
+
+
+def validar_sesion(pid: str, fecha: str, hora: str, tipo: str, sb) -> tuple:
+    _paciente(pid, sb)
+    if tipo not in TIPOS_SESION:
+        raise ValueError(f"El tipo tiene que ser uno de: {', '.join(TIPOS_SESION)}.")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(fecha or "")) or not re.fullmatch(r"\d{2}:\d{2}", str(hora or "")):
+        raise ValueError("Faltan la fecha o la hora de la sesión.")
+    try:
+        cuando = datetime.fromisoformat(f"{fecha}T{hora}:00-03:00")
+    except ValueError:
+        raise ValueError("Esa fecha u hora no existe.")
+    if cuando > ahora_ar():
+        raise ValueError("Esa fecha todavía no pasó: cargala como turno en la agenda.")
+    if cuando.year < 2000:
+        raise ValueError("Revisá el año de la fecha.")
+    for s in tratamiento_paciente(pid, sb)["sesiones"]:
+        if dia_ar(s["fecha_hora"]) == fecha and s["condicion"] not in ("faltó", "canceló"):
+            raise ValueError(f"Ya tiene una sesión ese día, a las {a_ar(s['fecha_hora']):%H:%M}.")
+    return cuando.isoformat(), TIPOS_SESION[tipo]
+
+
+def agregar_sesion(pid: str, fecha: str, hora: str, tipo: str = "tratamiento", nota: str = "", origen: str = "mano",
+                   sb=None) -> dict:
+    """Registra una sesión que se hizo y no vino en la agenda. Queda como «asistió»."""
+    sb = sb or _sb()
+    cuando, (t, motivo) = validar_sesion(pid, fecha, hora, tipo, sb)
+    fila = sb.table("turnos").insert({
+        "paciente_id": pid, "fecha_hora": cuando, "duracion_min": 30, "tipo": t, "estado": "completado",
+        "modalidad": "PRESENCIAL", "motivo": motivo,
+        "notas": "Sesión agregada después: no había venido en la agenda"}).execute().data or []
+    if not fila:
+        raise HTTPException(status_code=503, detail="No se pudo guardar la sesión. Probá de nuevo.")
+    if str(nota or "").strip():
+        return agregar(pid, fila[0]["id"], nota, origen, sb)
     return listar(pid, sb)
 
 
@@ -186,6 +233,14 @@ def _error(fn, *a, **k):
 async def nueva_nota(pid: str, request: Request):
     b = await request.json() or {}
     return _error(agregar, pid, str(b.get("turno_id") or ""), b.get("texto"), str(b.get("origen") or "mano"))
+
+
+@router.post("/api/pacientes/{pid}/sesiones")
+async def sesion_que_falto(pid: str, request: Request):
+    """{fecha: AAAA-MM-DD, hora: HH:MM, tipo, nota?}: una sesión hecha que no vino en la agenda."""
+    b = await request.json() or {}
+    return _error(agregar_sesion, pid, str(b.get("fecha") or ""), str(b.get("hora") or ""),
+                  str(b.get("tipo") or "tratamiento"), b.get("nota") or "")
 
 
 @router.put("/api/pacientes/{pid}/notas-sesiones")

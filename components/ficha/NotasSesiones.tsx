@@ -26,9 +26,10 @@ const PUNTO: Record<string, string> = { 'asistió': 'bg-emerald-500', 'faltó': 
 const POR_VEZ = 12;
 
 export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
-  const [d, setD] = useState<{ sesiones: Sesion[]; grabaciones_sin_turno: Grabacion[] } | null>(null);
+  const [d, setD] = useState<{ sesiones: Sesion[]; grabaciones_sin_turno: Grabacion[]; hora_habitual?: string } | null>(null);
   const [error, setError] = useState('');
   const [ed, setEd] = useState<Edicion | null>(null);
+  const [falta, setFalta] = useState<{ fecha: string; hora: string; tipo: string; nota: string } | null>(null);
   const [ocupado, setOcupado] = useState('');
   const [cuantas, setCuantas] = useState(POR_VEZ);
   const vigente = useRef(pacienteId);
@@ -42,7 +43,7 @@ export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
     return j;
   };
   useEffect(() => {
-    setD(null); setEd(null); setError(''); setCuantas(POR_VEZ);
+    setD(null); setEd(null); setFalta(null); setError(''); setCuantas(POR_VEZ);
     let vivo = true;
     pedir('/notas-sesiones').then(j => { if (vivo) setD(j); }).catch(e => { if (vivo) setError(e.message); });
     return () => { vivo = false; };
@@ -74,6 +75,20 @@ export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
     setOcupado('');
   };
 
+  const registrar = async () => {
+    if (!falta) return;
+    setOcupado('sesion'); setError('');
+    try {
+      const j = await pedir('/sesiones', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(falta) });
+      if (vigente.current === pacienteId) { setD(j); setFalta(null); }
+      window.dispatchEvent(new Event('sesiones-cambiaron'));
+    } catch (e: any) { setError(e.message); }
+    setOcupado('');
+  };
+  const abrirFalta = (fecha = '') => { setError(''); setFalta({ fecha, hora: d?.hora_habitual || '', tipo: 'tratamiento', nota: '' }); };
+  const CAMPO = 'mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0b0f19] text-sm font-normal text-slate-900 dark:text-slate-100';
+  const ROTULO = 'block text-xs font-semibold text-slate-600 dark:text-slate-300';
+
   const editor = ed && (
     <div className="mt-2 rounded-xl border-2 border-indigo-400 dark:border-indigo-500/60 bg-indigo-50/60 dark:bg-indigo-500/10 p-3 space-y-2">
       {ed.origen === 'grabacion' && (
@@ -101,10 +116,40 @@ export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
 
   return (
     <section className="bg-white/80 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/10 p-4">
-      <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Sesión por sesión</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">Sesión por sesión</h3>
+        {d && !falta && (
+          <button type="button" onClick={() => abrirFalta()} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-500/50 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"><Plus size={14} /> Agregar una sesión que faltó</button>
+        )}
+      </div>
+      {d && !falta && d.grabaciones_sin_turno.slice(0, 3).map(g => (
+        <div key={g.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <Mic size={14} /> <span>Grabaste el {fechaCorta(g.fecha)} y ese día no tiene sesión registrada.</span>
+          <button type="button" onClick={() => abrirFalta(new Date(g.fecha).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }))}
+            className="ml-auto font-bold underline">Registrar la sesión</button>
+        </div>
+      ))}
+      {falta && (
+        <div className="mb-4 rounded-xl border-2 border-indigo-400 dark:border-indigo-500/60 bg-indigo-50/60 dark:bg-indigo-500/10 p-3 space-y-2">
+          <p className="text-xs font-bold text-slate-900 dark:text-white">Sesión que se hizo y no vino en la agenda</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <label className={ROTULO}>Fecha<input type="date" value={falta.fecha} onChange={e => setFalta({ ...falta, fecha: e.target.value })} className={CAMPO} /></label>
+            <label className={ROTULO}>Hora<input type="time" value={falta.hora} onChange={e => setFalta({ ...falta, hora: e.target.value })} className={CAMPO} /></label>
+            <label className={ROTULO}>Qué fue<select value={falta.tipo} onChange={e => setFalta({ ...falta, tipo: e.target.value })} className={CAMPO}>
+              <option value="tratamiento">Tratamiento</option><option value="evaluacion">Evaluación</option><option value="control">Control</option><option value="apto">Apto fonoaudiológico</option>
+            </select></label>
+          </div>
+          <label className={ROTULO}>Nota (opcional)<textarea rows={3} value={falta.nota} onChange={e => setFalta({ ...falta, nota: e.target.value })} className={CAMPO} /></label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => { setFalta(null); setError(''); }} className="px-3 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">Cancelar</button>
+            <button type="button" onClick={registrar} disabled={!falta.fecha || !falta.hora || !!ocupado}
+              className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold disabled:opacity-50">{ocupado === 'sesion' ? 'Guardando…' : 'Registrar sesión'}</button>
+          </div>
+        </div>
+      )}
       {error && <p role="alert" className="mb-2 text-xs font-semibold text-red-600 dark:text-red-400">{error}</p>}
       {!d ? (!error && <Loader2 size={16} className="animate-spin text-slate-400" />) : d.sesiones.length === 0 ? (
-        <p className="text-xs text-slate-500">Todavía no tiene turnos. Cuando tenga uno, sus notas se escriben acá.</p>
+        <p className="text-xs text-slate-500">Todavía no tiene turnos. Si ya la viste, agregá la sesión con el botón de arriba.</p>
       ) : (
         <ol className="relative border-l-2 border-slate-200 dark:border-white/10 ml-2 space-y-4">
           {d.sesiones.slice(0, cuantas).map(s => {
@@ -153,7 +198,7 @@ export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
         <button type="button" onClick={() => setCuantas(c => c + POR_VEZ)} className="mt-3 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:underline">
           Ver más antiguas ({d.sesiones.length - cuantas})</button>
       )}
-      {d && d.grabaciones_sin_turno.length > 0 && (
+      {d && d.grabaciones_sin_turno.length > 3 && (
         <p className="mt-3 text-[11px] text-slate-500">Grabaciones de días sin turno: {d.grabaciones_sin_turno.map(g => fechaCorta(g.fecha)).join(', ')}. Se ven en «Voz y sesiones».</p>
       )}
     </section>

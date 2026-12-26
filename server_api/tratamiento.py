@@ -59,11 +59,14 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
     conf: correcciones a mano de Matías, que mandan sobre lo que dice la agenda:
       fecha_evaluacion (AAAA-MM-DD): cuándo fue la evaluación del tratamiento en curso;
       fecha_inicio (AAAA-MM-DD): cuándo empezó el tratamiento;
+      evaluada_por: quién la evaluó, si llegó derivada directo a tratamiento;
       cuenta {"hechas": n, "al": ISO}: «hasta ese momento lleva n sesiones»; sigue sumando sola.
     Devuelve {"sesiones": [...], "actual": {...resumen del último tratamiento}}.
     """
     ahora = ahora or ahora_ar()
     conf = conf or {}
+    if previas is None and conf.get("evaluada_por"):
+        previas = 0  # la evaluó un colega y llegó para tratamiento: la primera acá es la sesión 1
     f_eval, cuenta = conf.get("fecha_evaluacion") or "", conf.get("cuenta") or {}
     ventana = [(date.fromisoformat(f_eval) + timedelta(days=d)).isoformat()
                for d in (-VENTANA_EVAL, VENTANA_EVAL)] if f_eval else []
@@ -137,6 +140,7 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         "inicio_tratamiento_fecha": next((s["fecha_hora"] for s in del_ciclo
                                           if s["numero"] and not s.get("es_evaluacion")), None),
     }
+    actual["evaluada_por"] = conf.get("evaluada_por") or ""
     dia_eval = dia_ar(actual["evaluacion_fecha"]) if actual["evaluacion_fecha"] else ""
     if f_eval and dia_eval <= f_eval:
         actual.update(evaluacion_fecha=actual["evaluacion_fecha"] if dia_eval == f_eval else _mediodia(f_eval),

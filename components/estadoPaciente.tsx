@@ -9,7 +9,7 @@ export type Estado = 'evaluacion' | 'tratamiento' | 'reevaluacion' | 'apto' | 'a
 export interface ResumenEstado {
   paciente_id: string; estado: Estado; nombre_estado: string; automatico: boolean; motivo: string; desde: string;
   cargado: string | null; primera_visita: string | null; evaluacion: string | null; ultima_evaluacion: string | null;
-  inicio_tratamiento: string | null; corregido: ('fecha_evaluacion' | 'fecha_inicio' | 'cuenta')[];
+  evaluada_por: string; inicio_tratamiento: string | null; corregido: ('fecha_evaluacion' | 'fecha_inicio' | 'cuenta')[];
   proxima: string | null; faltan: string[];
   sesiones: { hechas: number; plan: number; conocido: boolean; sin_confirmar: number; faltas: number; canceladas: number };
 }
@@ -65,7 +65,7 @@ export function Fechas({ r }: { r: ResumenEstado }) {
   return (
     <dl className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5 whitespace-nowrap">
       <div><dt className="inline text-slate-500 dark:text-slate-400">Cargado: </dt><dd className="inline font-semibold">{r.cargado ? fechaCorta(r.cargado) : '—'}</dd></div>
-      <div><dt className="inline text-slate-500 dark:text-slate-400">{r.evaluacion ? 'Evaluación: ' : 'Primera visita: '}</dt><dd className="inline font-semibold">{primera ? fechaCorta(primera) : 'todavía no vino'}</dd></div>
+      <div><dt className="inline text-slate-500 dark:text-slate-400">{r.evaluada_por || r.evaluacion ? 'Evaluación: ' : 'Primera visita: '}</dt><dd className="inline font-semibold whitespace-normal">{r.evaluada_por && !r.evaluacion ? `la hizo ${r.evaluada_por}` : primera ? fechaCorta(primera) : 'todavía no vino'}</dd></div>
       {r.ultima_evaluacion && r.ultima_evaluacion !== r.evaluacion &&
         <div><dt className="inline text-slate-500 dark:text-slate-400">Reevaluación: </dt><dd className="inline font-semibold">{fechaCorta(r.ultima_evaluacion)}</dd></div>}
       {r.inicio_tratamiento && r.estado !== 'apto' &&
@@ -105,13 +105,13 @@ export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
   const [motivo, setMotivo] = useState(r.motivo);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
-  const inicial = { desde: pasada(r.desde || null), fecha_evaluacion: pasada(r.ultima_evaluacion), fecha_inicio: pasada(r.inicio_tratamiento),
+  const inicial = { evaluada_por: r.evaluada_por, desde: pasada(r.desde || null), fecha_evaluacion: pasada(r.ultima_evaluacion), fecha_inicio: pasada(r.inicio_tratamiento),
     hechas: String(r.sesiones.hechas), plan: String(r.sesiones.plan) };
   const [f, setF] = useState(inicial);
   const poner = (k: keyof typeof inicial) => (e: React.ChangeEvent<HTMLInputElement>) => setF(p => ({ ...p, [k]: e.target.value }));
   const guardar = async () => {
     const cambios: Record<string, string> = {};
-    (['fecha_evaluacion', 'fecha_inicio', 'hechas', 'plan'] as const).forEach(k => {
+    (['evaluada_por', 'fecha_evaluacion', 'fecha_inicio', 'hechas', 'plan'] as const).forEach(k => {
       if (f[k] !== inicial[k] && (estado !== 'apto' || k === 'fecha_evaluacion')) cambios[k] = f[k];
     });
     if (estado !== r.estado || motivo !== r.motivo || f.desde !== inicial.desde) Object.assign(cambios, { estado, motivo, desde: f.desde });
@@ -165,7 +165,8 @@ export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
           {estado !== 'apto' && <>
             <Campo rotulo="Inicio del tratamiento" type="date" max={HOY()} value={f.fecha_inicio} onChange={poner('fecha_inicio')}
               corregido={r.corregido.includes('fecha_inicio')} onAuto={() => enviar({ fecha_inicio: '' })} />
-            <span />
+            <Campo rotulo="¿La evaluó un colega? ¿Quién?" type="text" maxLength={120} placeholder="Vacío si la evaluaste vos"
+              value={f.evaluada_por} onChange={poner('evaluada_por')} />
             <Campo rotulo="Sesiones hechas" type="number" min={0} max={200} value={f.hechas} onChange={poner('hechas')}
               corregido={r.corregido.includes('cuenta')} onAuto={() => enviar({ hechas: '' })} />
             <Campo rotulo="Total de sesiones" type="number" min={1} max={60} value={f.plan} onChange={poner('plan')} />

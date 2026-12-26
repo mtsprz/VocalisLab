@@ -30,7 +30,12 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
   const cargarProtocolo = () => fetch(`${BACKEND_URL}/api/protocolo/${pacienteId}`)
     .then(async r => (r.ok ? setProt(await r.json()) : setProt(null)))
     .catch(() => setProt(null));
-  useEffect(() => { cargar(); cargarProtocolo(); }, [pacienteId]); // eslint-disable-line
+  useEffect(() => {
+    cargar(); cargarProtocolo();
+    const refrescar = () => { cargar(); cargarProtocolo(); };
+    window.addEventListener('sesiones-cambiaron', refrescar);
+    return () => window.removeEventListener('sesiones-cambiaron', refrescar);
+  }, [pacienteId]); // eslint-disable-line
 
   const marcarPaso = async (paso: string, hecho: boolean) => {
     const r = await fetch(`${BACKEND_URL}/api/protocolo/${pacienteId}`, {
@@ -77,7 +82,7 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
       </div>
       {(a.evaluacion_fecha || a.inicio_tratamiento_fecha) && (
         <p className="text-xs text-slate-600 dark:text-slate-300 -mt-2 mb-3">
-          {a.evaluacion_fecha ? `Evaluación: ${new Date(a.evaluacion_fecha).toLocaleDateString('es-AR')}` : 'Evaluación: no registrada'}
+          {a.evaluacion_fecha ? `Evaluación: ${new Date(a.evaluacion_fecha).toLocaleDateString('es-AR')}` : a.evaluada_por ? `Evaluación: la hizo ${a.evaluada_por}` : 'Evaluación: no registrada'}
           {' · '}
           {a.inicio_tratamiento_fecha
             ? `Inicio del tratamiento: ${new Date(a.inicio_tratamiento_fecha).toLocaleDateString('es-AR')}`

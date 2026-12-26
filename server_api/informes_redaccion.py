@@ -688,6 +688,8 @@ def _tratamiento(trat: dict, fonoar: bool, plan_t: dict = None) -> str:
         f = _fecha(act["evaluacion_fecha"])
         partes.append(f"Realizó la evaluación fonoaudiológica el {f}." if _ya_paso(act["evaluacion_fecha"])
                       else f"Tiene la evaluación fonoaudiológica agendada para el {f}.")
+    elif act.get("evaluada_por"):
+        partes.append(f"La evaluación fonoaudiológica la realizó {act['evaluada_por']}.")
     if act.get("inicio_tratamiento_fecha"):
         f = _fecha(act["inicio_tratamiento_fecha"])
         partes.append(f"Inició el tratamiento el {f}." if _ya_paso(act["inicio_tratamiento_fecha"])
