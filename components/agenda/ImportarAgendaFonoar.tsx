@@ -106,7 +106,7 @@ export default function ImportarAgendaFonoar({ isOpen, onClose, onImportado }: P
               value={contenido}
               onChange={e => { setContenido(e.target.value); setVista(null); }}
               rows={7}
-              placeholder={'Turnos del 18/11/2026 Mat: 7276\nHora\tPaciente\tO.Social\tTelefono\n09:30\tALVAREZ YESICA TTO\tIOMA\t…'}
+              placeholder={'Turnos del 18/11/2026 Mat: 7276\nHora\tPaciente\tO.Social\tTelefono\n09:30\tMEDINA CARLA TTO\tIOMA\t…'}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#0b0f19] text-gray-900 dark:text-gray-100 rounded-xl text-xs font-mono"
             />
             <div className="flex flex-wrap items-center gap-2 mt-2">

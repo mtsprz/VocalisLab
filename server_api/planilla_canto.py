@@ -3,13 +3,13 @@
 Planilla "ALUMNOS DE CANTO 2026", pestaña "MATIAS":
 
     DÍA | HORA | ALUMNOS | EDAD | DNI | CELULAR | EMAIL | NOVIEMBRE | DICIEMBRE …
-    MIÉRCOLES | 15 HS | Lara Rozenfeld | 18 | … | $20.000 por TRF el 4/11 …
-    18/11 a las 6 hs y 25/11 a las 10 am | 16 HS | Juan Ignacio Soracco | 14 | …
+    MIÉRCOLES | 15 HS | Elena Figueroa | 18 | … | $20.000 por TRF el 4/11 …
+    18/11 a las 6 hs y 25/11 a las 10 am | 16 HS | Juan Ignacio Bertotti | 14 | …
     MIÉRCOLES | 17 HS |                       ← horario libre (se ignora)
     …
     Liquidacion Matias Perez- NOVIEMBRE
     ACTIVIDAD | ALUMNOS | PAGO | DOCENTE 60%
-    Canto individual | Lara Rozenfeld | $80,000 | $48,000
+    Canto individual | Elena Figueroa | $80,000 | $48,000
 
 Reglas (confirmadas con el profesional):
 - DÍA con nombre de día = horario fijo semanal (DÍA + HORA). Una fila sin
@@ -227,7 +227,7 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                        "horario": f"{list(DIAS)[a['dia_semana']].capitalize()} "
                                   f"{a['hora'][0]:02d}:{a['hora'][1]:02d}" if a.get("hora") else ""}
         if not cand and k:
-            # Le completaron el nombre en la planilla («Marta» → «Marta Mandarano»):
+            # Le completaron el nombre en la planilla («Rosa» → «Rosa Quiroga»):
             # mismo alumno si comparte nombre y horario con uno de canto.
             cand = [p for kk, ps in por_nombre.items() for p in ps
                     if kk and (kk < k or k < kk) and _es_canto(p) and datos_canto["horario"]

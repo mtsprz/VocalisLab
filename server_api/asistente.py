@@ -318,7 +318,7 @@ def fonoar_sin_cargar(desde: str, hasta: str, turnos: list) -> str:
 
 def h_buscar_paciente(texto: str) -> dict:
     """Pacientes cuyo nombre contiene las palabras buscadas; si no hay, los de
-    nombre parecido (dictados y variantes: «Piñeiro» / «Pineyro»)."""
+    nombre parecido (dictados y variantes: «Ferreira» / «Ferreyra»)."""
     from difflib import SequenceMatcher
     palabras = [w for w in re.split(r"\s+", _norm(texto)) if len(w) > 1]
     filas = _consulta_tolerante(
@@ -1925,7 +1925,7 @@ ACCIONES.update({
                      "modalidad?, motivo?}"),
     "fijar_sesion": (p_fijar_sesion, e_fijar_sesion,
                      "Deja sentado en qué número de sesión va un paciente que ya venía antes de la app "
-                     "(«Yesica hoy hizo la 4ª»). args: {paciente_id, numero, turno_id?: por defecto el de hoy "
+                     "(«Carla hoy hizo la 4ª»). args: {paciente_id, numero, turno_id?: por defecto el de hoy "
                      "o el último, plan?: total de sesiones si no son 8}"),
     "registrar_evolucion": (p_evolucion, e_evolucion,
                             "Guarda la evolución de la sesión (lo que Matías dicta al terminar) en el turno de hoy "
@@ -2070,7 +2070,7 @@ def e_limpiar_bloqueados() -> dict:
 ACCIONES.update({
     "corregir_paciente_turno": (p_corregir_paciente, e_corregir_paciente,
                                 "El turno está a nombre de otro o de alguien mal cargado («el Javier de las 14 es "
-                                "Pineyro Javier»): lo pasa al paciente correcto y, si hace falta, cambia el horario. "
+                                "Ferreyra Javier»): lo pasa al paciente correcto y, si hace falta, cambia el horario. "
                                 "args: {turno_id (de agenda), paciente_id: el correcto (de buscar_paciente), "
                                 "fecha?: como la dijo, hora?: como la dijo}"),
     "limpiar_bloqueados": (p_limpiar_bloqueados, e_limpiar_bloqueados,
@@ -2404,7 +2404,7 @@ def transcribir(file_id: str, mime: str = "audio/ogg") -> str:
 
 AYUDA = (
     "Esto puedo hacer (escribime o mandame un audio):\n"
-    "• Agenda: «¿qué tengo el jueves?», «¿cuándo viene Yesica?»\n"
+    "• Agenda: «¿qué tengo el jueves?», «¿cuándo viene Carla?»\n"
     "• Pacientes: «¿cómo viene la F0 de Javier?», «¿practica en casa Laura?»\n"
     "• Autoevaluaciones: «¿quién respondió el VHI-10?»\n"
     "• Pendientes: «¿qué me falta completar esta semana?»\n"
@@ -2609,7 +2609,7 @@ def aviso_agenda_importada(resultado: dict) -> None:
                   and d.get("motivo", "") != "Clase de canto"]
     if sin_numero:
         lineas.append(f"Vienen como tratamiento sin evaluación registrada: {', '.join(sin_numero)}. "
-                      "¿Por qué sesión van? Decime, por ejemplo, «Yesica va por la 4ª» y llevo la cuenta.")
+                      "¿Por qué sesión van? Decime, por ejemplo, «Carla va por la 4ª» y llevo la cuenta.")
     lineas.append("A las 7:30 de ese día te mando el repaso de cada paciente.")
     avisar("\n".join(lineas))
     if propuestas and chat_vinculado():

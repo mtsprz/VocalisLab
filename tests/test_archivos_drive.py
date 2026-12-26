@@ -55,7 +55,7 @@ def _correr(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
-PACIENTE = {"id": "1234abcd-0000", "nombre_completo": "Alvarez Yesica"}
+PACIENTE = {"id": "1234abcd-0000", "nombre_completo": "Medina Carla"}
 
 
 def test_carpeta_por_paciente_se_crea_una_vez():
@@ -68,7 +68,7 @@ def test_carpeta_por_paciente_se_crea_una_vez():
             return a, b
     a, b = _correr(dos_veces())
     assert a["id"] == b["id"]
-    assert [c["name"] for c in drive.carpetas] == ["VocalisLab - Pacientes", "Alvarez Yesica (1234abcd)"]
+    assert [c["name"] for c in drive.carpetas] == ["VocalisLab - Pacientes", "Medina Carla (1234abcd)"]
 
 
 def test_subida_por_trozos(tmp_path, monkeypatch):

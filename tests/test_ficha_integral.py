@@ -40,7 +40,7 @@ def _cliente(monkeypatch, base):
 
 def test_ficha_junta_todo_sin_datos_sensibles(monkeypatch):
     d = _cliente(monkeypatch, _base()).get("/api/ficha/p1").json()
-    assert d["paciente"]["nombre_completo"] == "León Murillo"
+    assert d["paciente"]["nombre_completo"] == "Tomás Herrera"
     assert d["anamnesis"]["diagnostico_orl"] == "Nódulos bilaterales"
     assert "texto_extraido" not in d["informes_orl"][0]
     assert [a["id"] for a in d["autoevaluaciones"]] == ["a1"] and "token" not in d["autoevaluaciones"][0]

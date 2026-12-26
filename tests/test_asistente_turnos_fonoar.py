@@ -62,7 +62,7 @@ class _Base:
         self.tablas = {
             "pacientes": [
                 {"id": "falso", "nombre_completo": "Javier", "origen": "agenda_fonoar"},
-                {"id": "real", "nombre_completo": "Pineyro Javier", "origen": "agenda_fonoar"},
+                {"id": "real", "nombre_completo": "Ferreyra Javier", "origen": "agenda_fonoar"},
                 {"id": "bloq", "nombre_completo": "Bloqueado", "origen": "agenda_fonoar"}],
             "turnos": [
                 {"id": "t1", "paciente_id": "falso", "fecha_hora": "2026-12-23T13:30:00-03:00", "duracion_min": 30,
@@ -96,7 +96,7 @@ def base(monkeypatch):
 
 def test_corrige_el_paciente_del_turno(base):
     r = A.p_corregir_paciente("t1", "real")["resumen"]
-    assert "«Javier»" in r and "pasa a ser de Pineyro Javier" in r
+    assert "«Javier»" in r and "pasa a ser de Ferreyra Javier" in r
     assert "otro turno ese día a las 14:30" in r and "Archivo la ficha provisoria" in r
     assert base.fila("turnos", "t1")["paciente_id"] == "falso"  # proponer no cambia nada
     A.e_corregir_paciente("t1", "real")
@@ -137,7 +137,7 @@ def test_limpia_bloqueados(base):
 
 
 def test_busca_nombres_parecidos(base):
-    r = A.h_buscar_paciente("Piñeiro Javier")
+    r = A.h_buscar_paciente("Ferreira Javier")
     assert [p["paciente_id"] for p in r["pacientes"]] == ["real"] and "nota" in r
     assert "nota" not in A.h_buscar_paciente("javier")
 
@@ -152,12 +152,12 @@ def test_agenda_muestra_los_que_faltan_identificar(base):
 def test_no_le_pide_un_id_a_matias():
     vistos = []
     pasos = iter([{"accion": "responder", "texto": "Pasame el ID del paciente para reprogramar."},
-                  {"accion": "responder", "texto": "¿Es Pineyro Javier?"}])
+                  {"accion": "responder", "texto": "¿Es Ferreyra Javier?"}])
 
     def llm(mensajes):
         vistos.append(mensajes[-1]["content"])
         return next(pasos)
-    assert A.pensar("reprogramá a Javier", llm=llm) == "¿Es Pineyro Javier?"
+    assert A.pensar("reprogramá a Javier", llm=llm) == "¿Es Ferreyra Javier?"
     assert "no ve los ID" in vistos[-1]
     assert not A._PIDE_ID.search("La idea es seguir; ¿a qué hora?")
 

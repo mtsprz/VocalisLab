@@ -14,20 +14,20 @@ from agenda_fonoar import importar_agenda, interpretar_paciente, parsear_agenda 
 HTML = """<p>Turnos del 18/11/2026 Mat: 7276</p><table>
 <tr><th>Hora</th><th>Paciente</th><th>O.Social</th><th>Telefono</th></tr>
 <tr><td>Estudios</td></tr>
-<tr><td>09:30</td><td>ALVAREZ YESICA TTO</td><td>IOMA</td><td></td><td></td></tr>
-<tr><td>10:00</td><td>CLASE DE CANTO JUAN SORACCO</td><td></td><td></td></tr>
-<tr><td>14:30</td><td>PINEYRO JAVIER EVAL</td><td>PARTICU</td><td>221 555-1234</td></tr>
+<tr><td>09:30</td><td>MEDINA CARLA TTO</td><td>IOMA</td><td></td><td></td></tr>
+<tr><td>10:00</td><td>CLASE DE CANTO JUAN BERTOTTI</td><td></td><td></td></tr>
+<tr><td>14:30</td><td>FERREYRA JAVIER EVAL</td><td>PARTICU</td><td>221 555-1234</td></tr>
 </table>"""
 TEXTO_PEGADO = ("Turnos del 18/11/2026 Mat: 7276\nHora\tPaciente\tO.Social\tTelefono\n"
-                "Estudios\n09:30\tALVAREZ YESICA TTO\tIOMA\t\n"
-                "10:00\tCLASE DE CANTO JUAN SORACCO\t\t\n14:30\tPINEYRO JAVIER EVAL\tPARTICU\t")
+                "Estudios\n09:30\tMEDINA CARLA TTO\tIOMA\t\n"
+                "10:00\tCLASE DE CANTO JUAN BERTOTTI\t\t\n14:30\tFERREYRA JAVIER EVAL\tPARTICU\t")
 
 
 def test_codigos_del_campo_paciente():
-    assert interpretar_paciente("ALVAREZ YESICA TTO")[ "tipo"] == "terapia"
-    assert interpretar_paciente("PINEYRO JAVIER EVAL")["tipo"] == "evaluacion"
-    c = interpretar_paciente("CLASE DE CANTO JUAN SORACCO")
-    assert c["nombre"] == "Juan Soracco" and c["motivo"] == "Clase de canto"
+    assert interpretar_paciente("MEDINA CARLA TTO")[ "tipo"] == "terapia"
+    assert interpretar_paciente("FERREYRA JAVIER EVAL")["tipo"] == "evaluacion"
+    c = interpretar_paciente("CLASE DE CANTO JUAN BERTOTTI")
+    assert c["nombre"] == "Juan Bertotti" and c["motivo"] == "Clase de canto"
 
 
 def test_html_y_texto_pegado_dan_lo_mismo():
@@ -35,9 +35,9 @@ def test_html_y_texto_pegado_dan_lo_mismo():
     assert a["fecha"] == b["fecha"] == "2026-11-18"
     clave = lambda r: [(t["hora"], t["nombre"], t["tipo"], t["obra_social"]) for t in r["turnos"]]
     assert clave(a) == clave(b) == [
-        ("09:30", "Alvarez Yesica", "terapia", "IOMA"),
-        ("10:00", "Juan Soracco", "control", ""),
-        ("14:30", "Pineyro Javier", "evaluacion", "Particular"),
+        ("09:30", "Medina Carla", "terapia", "IOMA"),
+        ("10:00", "Juan Bertotti", "control", ""),
+        ("14:30", "Ferreyra Javier", "evaluacion", "Particular"),
     ]
     assert a["turnos"][0]["seccion"] == "Estudios"
 
@@ -91,14 +91,14 @@ class _Base:
 
 
 def test_importa_sin_duplicar_y_reconoce_existentes():
-    base = _Base([{"id": "p-viejo", "nombre_completo": "Yesica Alvarez", "telefono": ""}])
+    base = _Base([{"id": "p-viejo", "nombre_completo": "Carla Medina", "telefono": ""}])
     agenda = parsear_agenda(HTML)
     r = importar_agenda(agenda, sb=base)
     assert (r["pacientes_nuevos"], r["turnos_nuevos"]) == (2, 3)
-    yesica = base.tablas["pacientes"][0]
-    assert yesica["centro"] == "fonoar_la_plata" and yesica["obra_social"] == "IOMA"
+    carla = base.tablas["pacientes"][0]
+    assert carla["centro"] == "fonoar_la_plata" and carla["obra_social"] == "IOMA"
     nuevos = [p for p in base.tablas["pacientes"] if p["id"] != "p-viejo"]
-    assert {p["nombre_completo"] for p in nuevos} == {"Juan Soracco", "Pineyro Javier"}
+    assert {p["nombre_completo"] for p in nuevos} == {"Juan Bertotti", "Ferreyra Javier"}
     assert all(p["centro"] == "fonoar_la_plata" and p["dni"] is None for p in nuevos)
     t = base.tablas["turnos"][0]
     assert t["fecha_hora"] == "2026-11-18T09:30:00-03:00" and t["tipo"] == "terapia"
@@ -117,16 +117,16 @@ def test_horario_libre_no_es_paciente():
     from agenda_fonoar import parsear_agenda
     html = ("<table><tr><td>Hora</td><td>Paciente</td><td>O.Social</td><td>Telefono</td></tr>"
             "<tr><td>09:00</td><td>LIBREEE</td><td>UOM</td><td></td></tr>"
-            "<tr><td>09:30</td><td>ALVAREZ YESICA TTO</td><td>IOMA</td><td></td></tr></table>")
+            "<tr><td>09:30</td><td>MEDINA CARLA TTO</td><td>IOMA</td><td></td></tr></table>")
     a = parsear_agenda(html, "Fonoar: Turnos del 28/10/2026 Mat: 7276")
-    assert [t["nombre"] for t in a["turnos"]] == ["Alvarez Yesica"]
+    assert [t["nombre"] for t in a["turnos"]] == ["Medina Carla"]
 
 
 BLOQUEADOS = ("<table><tr><td>09:00</td><td>--&gt; BLOQUEADO</td><td></td><td></td></tr>"
               "<tr><td>09:30</td><td>→ Bloqueada</td><td></td><td></td></tr>"
               "<tr><td>10:00</td><td></td><td>BLOQUEADO</td><td></td></tr>"
               "<tr><td>13:30</td><td>JAVIER</td><td></td><td></td></tr>"
-              "<tr><td>14:00</td><td>-&gt; ALVAREZ YESICA TTO</td><td>IOMA</td><td></td></tr></table>")
+              "<tr><td>14:00</td><td>-&gt; MEDINA CARLA TTO</td><td>IOMA</td><td></td></tr></table>")
 
 
 def _config(monkeypatch):
@@ -141,14 +141,14 @@ def _config(monkeypatch):
 def test_bloqueados_y_nombres_incompletos_no_son_pacientes(monkeypatch):
     config, avisos = _config(monkeypatch)
     config["bloqueos"] = [{"id": "propio", "inicio": "2027-01-04T00:00:00-03:00", "fin": "2027-01-05T00:00:00-03:00"}]
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}, {"id": "p2", "nombre_completo": "Yesica Alvarez"}])
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}, {"id": "p2", "nombre_completo": "Carla Medina"}])
     agenda = lambda: parsear_agenda(BLOQUEADOS, "Fonoar: Turnos del 23/12/2026 Mat: 7276")
     assert agenda()["bloqueados"] == ["09:00", "09:30", "10:00"]
     r = importar_agenda(agenda(), sb=base)
     assert r["pacientes_nuevos"] == 0 and len(base.tablas["pacientes"]) == 2
     assert [t["paciente_id"] for t in base.tablas["turnos"]] == ["p2"]
-    assert r["sin_identificar"][0]["posibles"] == ["Pineyro Javier"]
-    assert "¿Es Pineyro Javier?" in avisos[0] and "NO lo agendé" in avisos[0] and "09:00, 09:30, 10:00" in avisos[0]
+    assert r["sin_identificar"][0]["posibles"] == ["Ferreyra Javier"]
+    assert "¿Es Ferreyra Javier?" in avisos[0] and "NO lo agendé" in avisos[0] and "09:00, 09:30, 10:00" in avisos[0]
     assert config["fonoar_sin_identificar"][0]["hora"] == "13:30"
     # Si vuelve a llegar, no se duplican los bloqueos y se conserva el propio.
     importar_agenda(agenda(), sb=base)
@@ -175,14 +175,14 @@ def test_alumno_de_canto_con_un_solo_nombre_ya_cargado(monkeypatch):
 
 
 def test_canto_en_cualquier_lugar_es_alumno(monkeypatch):
-    for campo in ("CANTO JUAN SORACCO", "JUAN SORACCO CANTO", "JUAN SORACCO (CANTO)", "CLASE CANTO JUAN SORACCO",
-                  "JUAN SORACCO - CLASE DE CANTO", "ALUMNO DE CANTO: JUAN SORACCO", "-> Canto Juan Soracco"):
+    for campo in ("CANTO JUAN BERTOTTI", "JUAN BERTOTTI CANTO", "JUAN BERTOTTI (CANTO)", "CLASE CANTO JUAN BERTOTTI",
+                  "JUAN BERTOTTI - CLASE DE CANTO", "ALUMNO DE CANTO: JUAN BERTOTTI", "-> Canto Juan Bertotti"):
         c = interpretar_paciente(campo)
-        assert (c["nombre"], c["motivo"], c["tipo_claro"]) == ("Juan Soracco", "Clase de canto", True), campo
+        assert (c["nombre"], c["motivo"], c["tipo_claro"]) == ("Juan Bertotti", "Clase de canto", True), campo
     d = interpretar_paciente("DEL CANTO MARIA TTO")
     assert (d["nombre"], d["motivo"]) == ("Del Canto Maria", "Tratamiento")
     config, avisos = _config(monkeypatch)
     base = _Base()
-    r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tSORACCO JUAN CANTO\t\t\n10:00\tCANTO\t\t"), sb=base)
+    r = importar_agenda(parsear_agenda("Turnos del 23/12/2026\n09:00\tBERTOTTI JUAN CANTO\t\t\n10:00\tCANTO\t\t"), sb=base)
     assert [p["tipo_atencion"] for p in base.tablas["pacientes"]] == ["canto"]
     assert r["sin_identificar"][0]["paciente"] == "Canto" and "10:00 «CANTO»" in avisos[0]

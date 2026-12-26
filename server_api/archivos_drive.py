@@ -5,7 +5,7 @@ pacientes u otorrinos) se guardan en el Google Drive del profesional, en una
 carpeta por paciente:
 
     VocalisLab - Pacientes/
-        Alvarez Yesica (a1b2c3d4)/
+        Medina Carla (a1b2c3d4)/
             2026-11-18 Informe ORL - videolaringoscopia.pdf
             2026-11-18 Video WhatsApp - fonación.mp4
 

@@ -58,9 +58,9 @@ class _Q:
 class _Base:
     def __init__(self):
         # p1 viene de la agenda de Fonoar (APELLIDO NOMBRE); p2 se cargó a mano.
-        self.t = {"pacientes": [{"id": "p1", "nombre_completo": "Alvarez Yesica", "telefono": "221555",
+        self.t = {"pacientes": [{"id": "p1", "nombre_completo": "Medina Carla", "telefono": "221555",
                                  "origen": "agenda_fonoar"},
-                                {"id": "p2", "nombre_completo": "León Murillo", "telefono": ""}]}
+                                {"id": "p2", "nombre_completo": "Tomás Herrera", "telefono": ""}]}
 
     def table(self, t):
         return _Q(self, t)
@@ -85,10 +85,10 @@ def _respuestas(vhi=2, riesgo=1, auto=6):
 def test_circuito_completo(entorno):
     c, base, avisos = entorno
     nuevo = c.post("/api/autoevaluaciones", json={"paciente_id": "p1"}).json()
-    assert nuevo["enlace"].endswith(f"/?autoeval={nuevo['token']}") and nuevo["nombre"] == "Yesica"
+    assert nuevo["enlace"].endswith(f"/?autoeval={nuevo['token']}") and nuevo["nombre"] == "Carla"
     info = c.get(f"/api/autoevaluacion/{nuevo['token']}").json()
-    assert info["estado"] == "pendiente" and info["nombre"] == "Yesica"
-    assert "Alvarez" not in str(info) and "221555" not in str(info)  # sin datos de la ficha
+    assert info["estado"] == "pendiente" and info["nombre"] == "Carla"
+    assert "Medina" not in str(info) and "221555" not in str(info)  # sin datos de la ficha
     assert c.post(f"/api/autoevaluacion/{nuevo['token']}", json=_respuestas()).status_code == 200
     fila = base.t["autoevaluaciones"][0]
     assert (fila["vhi10_score"], fila["riesgo_vocal_score"], fila["autopercepcion"]) == (20, 69, 6)
@@ -103,8 +103,8 @@ def test_circuito_completo(entorno):
 def test_saludo_con_nombre_de_pila_y_corregible(entorno):
     c, base, _ = entorno
     nuevo = c.post("/api/autoevaluaciones", json={"paciente_id": "p2"}).json()
-    assert nuevo["nombre"] == "León"  # antes decía «Hola Murillo»
-    assert c.get(f"/api/autoevaluacion/{nuevo['token']}").json()["nombre"] == "León"
+    assert nuevo["nombre"] == "Tomás"  # antes decía «Hola Herrera»
+    assert c.get(f"/api/autoevaluacion/{nuevo['token']}").json()["nombre"] == "Tomás"
     assert c.patch(f"/api/autoevaluaciones/{nuevo['id']}", json={"saludo": "Leo"}).status_code == 200
     assert c.get(f"/api/autoevaluacion/{nuevo['token']}").json()["nombre"] == "Leo"
     respuestas = {"autopercepcion": 5, "vhi10": {k: 1 for k in AE.VHI10_ITEMS},

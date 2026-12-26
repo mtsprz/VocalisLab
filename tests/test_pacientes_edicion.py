@@ -38,7 +38,7 @@ def cliente(monkeypatch):
 
 
 def _form(**extra):
-    base = {"nombre_completo": "Pineyro Javier", "dni": "", "fecha_nacimiento": "", "sexo": "Masculino",
+    base = {"nombre_completo": "Ferreyra Javier", "dni": "", "fecha_nacimiento": "", "sexo": "Masculino",
             "telefono": "2215551234", "email": "", "ocupacion": "", "derivador": "", "notas_iniciales": ""}
     base.update(extra)
     return base

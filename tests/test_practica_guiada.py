@@ -58,7 +58,7 @@ class _Q:
 
 class _Base:
     def __init__(self):
-        self.t = {"pacientes": [{"id": "p1", "nombre_completo": "León Murillo", "sexo": "Masculino", "telefono": "221"}],
+        self.t = {"pacientes": [{"id": "p1", "nombre_completo": "Tomás Herrera", "sexo": "Masculino", "telefono": "221"}],
                   "anamnesis": [{"paciente_id": "p1", "fecha": "2026-11-01", "diagnostico_orl": "Nódulos bilaterales"}],
                   "evaluaciones_clinicas": [{"paciente_id": "p1", "fecha": "2026-11-10", "f0_conversacional_hz": 118}],
                   "analisis_acusticos": [{"paciente_id": "p1", "fecha": "2026-11-05", "f0_mean": 131, "f0_min": 98, "f0_max": 196}]}
@@ -87,7 +87,7 @@ def test_flujo_completo_sin_audio(cliente):
     r = c.post("/api/practicas", json={"paciente_id": "p1", "ejercicios": EJ, **OK})
     assert r.status_code == 200, r.text
     token = r.json()["enlace"].split("practica=")[1]
-    assert r.json()["nombre"] == "León"
+    assert r.json()["nombre"] == "Tomás"
     v = c.get(f"/api/practica/{token}").json()
     assert v["estado"] == "activa" and not v["consentimiento"] and v["ejercicios"][1]["base_hz"] == 118.0
     assert v["veces_por_dia"] == 2 and v["practicas_hoy"] == 0
@@ -266,7 +266,7 @@ def test_nombres_sin_numeracion_y_guia_segun_la_ficha():
 
 def test_practica_sigue_el_cuadernillo_del_paciente(cliente):
     c, base = cliente
-    base.t["cuadernillos_paciente"] = [{"id": "cu1", "paciente_id": "p1", "titulo": "Cuadernillo de León",
+    base.t["cuadernillos_paciente"] = [{"id": "cu1", "paciente_id": "p1", "titulo": "Cuadernillo de Tomás",
                                         "fecha_creacion": "2026-11-18T23:30:00+00:00",
                                         "ejercicios_seleccionados": [
                                             {"id": "descenso_laringeo", "name": "Descenso activo por bostezo", "orden": 1},

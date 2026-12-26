@@ -53,18 +53,18 @@ def test_nombres_con_aclaraciones(texto, nombre):
 
 
 def test_aclaraciones_no_ensucian_un_nombre_completo():
-    d = interpretar_paciente("HOY PINEYRO JAVIER 11:00 hs TTO")
-    assert (d["nombre"], d["tipo"], d["dudoso"]) == ("Pineyro Javier", "terapia", False)
+    d = interpretar_paciente("HOY FERREYRA JAVIER 11:00 hs TTO")
+    assert (d["nombre"], d["tipo"], d["dudoso"]) == ("Ferreyra Javier", "terapia", False)
 
 
 def test_hoy_javier_es_el_paciente_que_cambio_de_horario(bot):
     config, avisos, propuestas = bot
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}, {"id": "p2", "nombre_completo": "Lopez Javier"},
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}, {"id": "p2", "nombre_completo": "Lopez Javier"},
                   {"id": "f", "nombre_completo": "Hoy Javier"}])
     base.tablas["turnos"] = [_turno("t1", "p1", "14:30")]
     r = importar_agenda(_mail(("11:00", "HOY JAVIER", "")), sb=base)
     assert r["pacientes_nuevos"] == r["turnos_nuevos"] == 0 and len(base.tablas["pacientes"]) == 3
-    assert "Creo que es Pineyro Javier" in avisos[0]
+    assert "Creo que es Ferreyra Javier" in avisos[0]
     p, minutos = propuestas[0]
     assert p["nombre"] == "reprogramar_turno" and minutos > 600
     assert p["args"] == {"turno_id": "t1", "fecha": DIA, "hora": "11:00"}
@@ -73,22 +73,22 @@ def test_hoy_javier_es_el_paciente_que_cambio_de_horario(bot):
 
 def test_si_hay_varios_javier_pregunta(bot):
     _, avisos, propuestas = bot
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}, {"id": "p2", "nombre_completo": "Lopez Javier"}])
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}, {"id": "p2", "nombre_completo": "Lopez Javier"}])
     importar_agenda(_mail(("11:00", "JAVIER", "")), sb=base)
-    assert not propuestas and "¿Es Pineyro Javier o Lopez Javier?" in avisos[0]
+    assert not propuestas and "¿Es Ferreyra Javier o Lopez Javier?" in avisos[0]
 
 
 def test_no_propone_a_quien_ya_figura_en_el_mail(bot):
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}])
-    r = importar_agenda(_mail(("11:00", "JAVIER", ""), ("14:30", "PINEYRO JAVIER TTO", "IOMA")), sb=base)
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}])
+    r = importar_agenda(_mail(("11:00", "JAVIER", ""), ("14:30", "FERREYRA JAVIER TTO", "IOMA")), sb=base)
     assert r["sin_identificar"][0]["posibles"] == [] and r["turnos_nuevos"] == 1
 
 
 def test_nombre_completo_a_otra_hora_se_mueve(bot):
     _, avisos, _p = bot
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}])
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}])
     base.tablas["turnos"] = [_turno("t1", "p1", "14:30", notas="x")]
-    mail = _mail(("11:00", "PINEYRO JAVIER TTO", "IOMA"))
+    mail = _mail(("11:00", "FERREYRA JAVIER TTO", "IOMA"))
     r = importar_agenda(mail, sb=base)
     assert r["turnos_movidos"] == 1 and len(base.tablas["turnos"]) == 1
     assert base.tablas["turnos"][0]["fecha_hora"] == f"{DIA}T11:00:00-03:00" and "de las 14:30" in avisos[0]
@@ -97,19 +97,19 @@ def test_nombre_completo_a_otra_hora_se_mueve(bot):
 
 @pytest.mark.parametrize("extra", [{"estado": "completado"}, {"modalidad": "VIRTUAL"}, {"notas": "Evolución: ok"}])
 def test_no_mueve_sesiones_hechas_ni_virtuales(bot, extra):
-    base = _Base([{"id": "p1", "nombre_completo": "Pineyro Javier"}])
+    base = _Base([{"id": "p1", "nombre_completo": "Ferreyra Javier"}])
     base.tablas["turnos"] = [_turno("t1", "p1", "14:30", **extra)]
-    r = importar_agenda(_mail(("11:00", "PINEYRO JAVIER TTO", "IOMA")), sb=base)
+    r = importar_agenda(_mail(("11:00", "FERREYRA JAVIER TTO", "IOMA")), sb=base)
     assert (r["turnos_movidos"], r["turnos_nuevos"]) == (0, 1)
 
 
 @pytest.mark.parametrize("filas", [
-    (("11:00", "-> BLOQUEADO", ""), ("11:30", "CLASE DE CANTO JUAN SORACCO", "")),
-    (("11:00", "CANTO JUAN SORACCO", ""), ("11:30", "BLOQUEADO", "")),
-    (("11:00", "BLOQUEADO CANTO", ""), ("11:30", "JUAN SORACCO CANTO", ""))])
+    (("11:00", "-> BLOQUEADO", ""), ("11:30", "CLASE DE CANTO JUAN BERTOTTI", "")),
+    (("11:00", "CANTO JUAN BERTOTTI", ""), ("11:30", "BLOQUEADO", "")),
+    (("11:00", "BLOQUEADO CANTO", ""), ("11:30", "JUAN BERTOTTI CANTO", ""))])
 def test_clase_de_canto_movida_ocupa_una_hora(bot, filas):
     config, _, _p = bot
-    base = _Base([{"id": "c1", "nombre_completo": "Juan Soracco", "tipo_atencion": "canto"}])
+    base = _Base([{"id": "c1", "nombre_completo": "Juan Bertotti", "tipo_atencion": "canto"}])
     base.tablas["turnos"] = [_turno("t1", "c1", "16:00", duracion_min=60, motivo="Clase de canto", notas=NOTA_PLANILLA)]
     r = importar_agenda(_mail(*filas), sb=base)
     t = base.tablas["turnos"][0]
@@ -120,7 +120,7 @@ def test_clase_de_canto_movida_ocupa_una_hora(bot, filas):
 
 def test_clase_de_canto_sin_nombre_propone_al_alumno_de_ese_dia(bot):
     _, _a, propuestas = bot
-    base = _Base([{"id": "c1", "nombre_completo": "Juan Soracco", "tipo_atencion": "canto"},
+    base = _Base([{"id": "c1", "nombre_completo": "Juan Bertotti", "tipo_atencion": "canto"},
                   {"id": "c2", "nombre_completo": "Ana Paz", "tipo_atencion": "canto"}])
     base.tablas["turnos"] = [_turno("t1", "c1", "16:00", motivo="Clase de canto")]
     importar_agenda(_mail(("11:00", "BLOQUEADO", ""), ("11:30", "clase de canto", "")), sb=base)
@@ -128,7 +128,7 @@ def test_clase_de_canto_sin_nombre_propone_al_alumno_de_ese_dia(bot):
 
 
 def test_canto_y_paciente_en_la_media_hora_siguiente():
-    a = _mail(("10:00", "CANTO JUAN SORACCO", ""), ("10:30", "PEREZ ANA TTO", "IOMA"))
+    a = _mail(("10:00", "CANTO JUAN BERTOTTI", ""), ("10:30", "PEREZ ANA TTO", "IOMA"))
     assert [t["duracion_min"] for t in a["turnos"]] == [30, 30]
 
 

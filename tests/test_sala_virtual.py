@@ -29,12 +29,12 @@ def cliente(monkeypatch):
 
 
 def test_sala_en_vivo(cliente):
-    r = cliente.post("/api/salas", json={"nombre": "Yesica Alvarez", "modo": "canto"}).json()
+    r = cliente.post("/api/salas", json={"nombre": "Carla Medina", "modo": "canto"}).json()
     token = r["token"]
-    assert r["enlace"].endswith(f"/?sala={token}") and r["nombre"] == "Yesica"
+    assert r["enlace"].endswith(f"/?sala={token}") and r["nombre"] == "Carla"
     info = cliente.get(f"/api/sala/{token}/info").json()
-    assert info["nombre"] == "Yesica" and info["modo"] == "canto"
-    assert "Alvarez" not in str(info)  # al paciente no se le muestra el apellido
+    assert info["nombre"] == "Carla" and info["modo"] == "canto"
+    assert "Medina" not in str(info)  # al paciente no se le muestra el apellido
 
     sesion = sesion_web.emitir_token("prof-1", "prof@ejemplo.com")
     with cliente.websocket_connect(f"/ws/sala/{token}/profesional?sesion={sesion}") as prof:

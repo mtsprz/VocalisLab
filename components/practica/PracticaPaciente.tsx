@@ -37,7 +37,7 @@ const nota = (hz: number) => nombreNota(hzAMidi(hz));
 const dormir = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export const DEMO = {
-  nombre: 'León', estado: 'activa', consentimiento: true, profesional: 'Matías Pérez · Fonoaudiólogo',
+  nombre: 'Tomás', estado: 'activa', consentimiento: true, profesional: 'Matías Pérez · Fonoaudiólogo',
   indicaciones: 'Dos veces por día, mañana y tarde.', veces_por_dia: 2, practicas_hoy: 1, voz: [],
   ejercicios: [
     { bank_id: 'descenso_laringeo', nombre: 'Descenso laríngeo: bostezo o succión', medida: 'pasos', modelo: 'sin_modelo', guia: 'sostenida', base_hz: 118, repeticiones: 2, tolerancia_cents: 100,

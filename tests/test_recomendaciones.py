@@ -54,7 +54,7 @@ class _Q:
 class _Base:
     def __init__(self):
         self.t = {
-            "pacientes": [{"id": "p1", "nombre_completo": "León Murillo", "sexo": "Masculino",
+            "pacientes": [{"id": "p1", "nombre_completo": "Tomás Herrera", "sexo": "Masculino",
                            "fecha_nacimiento": "1990-05-10", "ocupacion": "Docente", "demanda_vocal_horas": 6}],
             "evaluaciones_clinicas": [{"paciente_id": "p1", "fecha": "2026-11-10", "grbas": {"G": 2, "S": 2},
                                        "vhi10_score": 18, "tme_o": 11, "riesgo_vocal_score": 85}],

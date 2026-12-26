@@ -14,7 +14,7 @@ a partir de sus turnos:
   aparte.
 - Si el paciente ya venía de antes (su primer turno registrado es un TTO),
   el número real depende de cuántas sesiones tuvo antes de que la app lo
-  registrara: `previas` (lo carga Matías, «Yesica va por la 4ª»). Mientras no
+  registrara: `previas` (lo carga Matías, «Carla va por la 4ª»). Mientras no
   se sepa, los números son relativos («3ª registrada»).
 
 Las clases de canto NO son sesiones clínicas: se excluyen siempre.

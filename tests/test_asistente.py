@@ -38,19 +38,19 @@ def entorno(monkeypatch):
 def test_piensa_con_herramientas(monkeypatch):
     llamados = []
     monkeypatch.setitem(A.HERRAMIENTAS, "buscar_paciente",
-                        (lambda texto: llamados.append(texto) or {"pacientes": [{"paciente_id": "p1", "nombre": "Alvarez Yesica"}]}, "x"))
+                        (lambda texto: llamados.append(texto) or {"pacientes": [{"paciente_id": "p1", "nombre": "Medina Carla"}]}, "x"))
     pasos = iter([
-        {"accion": "herramienta", "nombre": "buscar_paciente", "args": {"texto": "Yesica"}},
-        {"accion": "responder", "texto": "Encontré a Alvarez Yesica."},
+        {"accion": "herramienta", "nombre": "buscar_paciente", "args": {"texto": "Carla"}},
+        {"accion": "responder", "texto": "Encontré a Medina Carla."},
     ])
     vistos = []
 
     def llm(mensajes):
         vistos.append(mensajes[-1]["content"])
         return next(pasos)
-    assert A.pensar("¿Está Yesica?", llm=llm) == "Encontré a Alvarez Yesica."
-    assert llamados == ["Yesica"]
-    assert "Alvarez Yesica" in vistos[-1]  # el resultado vuelve al modelo
+    assert A.pensar("¿Está Carla?", llm=llm) == "Encontré a Medina Carla."
+    assert llamados == ["Carla"]
+    assert "Medina Carla" in vistos[-1]  # el resultado vuelve al modelo
 
 
 def test_herramienta_inexistente_no_rompe():
@@ -106,13 +106,13 @@ def test_aviso_agenda_importada(entorno):
     config, enviados = entorno
     config["chat_id"] = "555"
     A.aviso_agenda_importada({"fecha": "2026-11-18", "turnos_nuevos": 2, "pacientes_nuevos": 1,
-                              "detalle": [{"hora": "09:30", "paciente": "Alvarez Yesica", "tipo": "terapia",
+                              "detalle": [{"hora": "09:30", "paciente": "Medina Carla", "tipo": "terapia",
                                            "obra_social": "IOMA", "accion_paciente": "existente"},
-                                          {"hora": "14:30", "paciente": "Pineyro Javier", "tipo": "evaluacion",
+                                          {"hora": "14:30", "paciente": "Ferreyra Javier", "tipo": "evaluacion",
                                            "obra_social": "", "accion_paciente": "nuevo"}]})
     texto = enviados[-1][1]
-    assert "18/11" in texto and "09:30 Alvarez Yesica (tratamiento, IOMA)" in texto
-    assert "Pineyro Javier (evaluación) · NUEVO" in texto
+    assert "18/11" in texto and "09:30 Medina Carla (tratamiento, IOMA)" in texto
+    assert "Ferreyra Javier (evaluación) · NUEVO" in texto
 
 
 def test_repaso_una_vez_por_dia_y_en_horario(cliente, entorno, monkeypatch):
@@ -180,7 +180,7 @@ def test_whisper_groq_renombra_oga(monkeypatch):
 
 def _accion_falsa(monkeypatch, ejecutados):
     monkeypatch.setitem(A.ACCIONES, "agendar_turno", (
-        lambda paciente_id, fecha, hora, **kw: {"resumen": f"Agendar a Yesica el {fecha} {hora}"},
+        lambda paciente_id, fecha, hora, **kw: {"resumen": f"Agendar a Carla el {fecha} {hora}"},
         lambda paciente_id, fecha, hora, **kw: ejecutados.append((paciente_id, fecha, hora)) or {"texto": "✅ Agendado"},
         "x"))
 
@@ -194,10 +194,10 @@ def test_accion_se_propone_y_se_confirma_con_boton(cliente, entorno, monkeypatch
                    "args": {"paciente_id": "p1", "fecha": "2026-11-26", "hora": "10:00"}},
                   {"accion": "responder", "texto": "Te lo dejo listo."}])
     monkeypatch.setattr(A, "_llm_json", lambda m: next(pasos))
-    cliente.post("/api/asistente/telegram", json=_update("agendá a Yesica el jueves a las 10", uid=20), headers=_h())
+    cliente.post("/api/asistente/telegram", json=_update("agendá a Carla el jueves a las 10", uid=20), headers=_h())
     assert ejecutados == []  # nada se hace sin confirmar
     metodo, datos = A.LLAMADAS_TG[-1]
-    assert metodo == "sendMessage" and "Agendar a Yesica el 2026-11-26 10:00" in datos["text"]
+    assert metodo == "sendMessage" and "Agendar a Carla el 2026-11-26 10:00" in datos["text"]
     boton_ok = datos["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
     assert boton_ok.startswith("ok:")
     cb = {"update_id": 21, "callback_query": {"id": "c1", "data": boton_ok,
@@ -258,14 +258,14 @@ def test_comandos_rapidos(cliente, entorno, monkeypatch):
     config, enviados = entorno
     config["chat_id"] = "555"
     monkeypatch.setattr(A, "h_agenda", lambda d="", h="": {"turnos": [
-        {"cuando": "Thu 26/11 09:30", "paciente": "Alvarez Yesica", "tipo": "tratamiento",
+        {"cuando": "Thu 26/11 09:30", "paciente": "Medina Carla", "tipo": "tratamiento",
          "centro": "Fonoar La Plata", "estado": "programado"},
-        {"cuando": "Thu 26/11 11:00", "paciente": "Pineyro Javier", "tipo": "control",
+        {"cuando": "Thu 26/11 11:00", "paciente": "Ferreyra Javier", "tipo": "control",
          "centro": "", "estado": "cancelado"}]})
     monkeypatch.setattr(A, "pensar", lambda *a, **k: pytest.fail("los comandos no usan el modelo"))
     cliente.post("/api/asistente/telegram", json=_update("/hoy", uid=40), headers=_h())
     assert enviados[-1][1] == ("Hoy:\n\n🩺 Pacientes (1):\n"
-                               "• 09:30 Alvarez Yesica — tratamiento (Fonoar La Plata)")
+                               "• 09:30 Medina Carla — tratamiento (Fonoar La Plata)")
     cliente.post("/api/asistente/telegram", json=_update("/ayuda", uid=41), headers=_h())
     assert "/pendientes" in enviados[-1][1]
 
@@ -283,7 +283,7 @@ def test_fecha_hora_la_calcula_el_codigo(monkeypatch):
 
 def test_agendar_en_el_pasado_se_rechaza_y_domingo_avisa(monkeypatch):
     monkeypatch.setattr(A, "_ahora", lambda: datetime(2026, 11, 20, 9, 0, tzinfo=A.ZONA))
-    monkeypatch.setattr(A, "_nombre_paciente", lambda pid: "Alvarez Yesica")
+    monkeypatch.setattr(A, "_nombre_paciente", lambda pid: "Medina Carla")
     monkeypatch.setattr(A, "_superpuestos", lambda *a, **k: [])
     with pytest.raises(ValueError):
         A.p_agendar("p1", "2026-11-19", "10")
@@ -319,11 +319,11 @@ def test_foto_con_leyenda_va_directo_al_modelo(cliente, entorno, monkeypatch):
     config["chat_id"] = "555"
     vistos = []
     monkeypatch.setattr(A, "pensar", lambda texto, hist=None, llm=None, **kw: vistos.append(texto) or "ok")
-    upd = {"update_id": 52, "message": {"chat": {"id": 555}, "caption": "informe ORL de Yesica",
+    upd = {"update_id": 52, "message": {"chat": {"id": 555}, "caption": "informe ORL de Carla",
                                         "photo": [{"file_id": "chica"}, {"file_id": "grande"}]}}
     cliente.post("/api/asistente/telegram", json=upd, headers=_h())
     assert A._ADJUNTOS["555"]["file_id"] == "grande"
-    assert vistos[-1] == "(adjunto pendiente: foto «foto.jpg») informe ORL de Yesica"
+    assert vistos[-1] == "(adjunto pendiente: foto «foto.jpg») informe ORL de Carla"
 
 
 def test_las_acciones_con_adjunto_reciben_el_chat_y_no_del_modelo(monkeypatch):
@@ -626,5 +626,5 @@ def test_aviso_de_cambios_en_canto(monkeypatch):
     monkeypatch.setattr(A, "avisar", enviados.append)
     A.aviso_clases_canto({"simulacion": False, "cambios": []})
     assert enviados == []
-    A.aviso_clases_canto({"simulacion": False, "cambios": ["Lara: nueva clase el 16/12 a las 18:00"]})
-    assert "Lara: nueva clase" in enviados[0]
+    A.aviso_clases_canto({"simulacion": False, "cambios": ["Elena: nueva clase el 16/12 a las 18:00"]})
+    assert "Elena: nueva clase" in enviados[0]

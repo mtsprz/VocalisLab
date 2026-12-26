@@ -69,11 +69,11 @@ def _agenda(turnos, aviso=""):
 
 
 PAC = {"turno_id": "11111111-aaaa", "cuando": "mié 09/12 09:30", "fecha_hora_iso": "2026-12-09T12:30:00+00:00",
-       "duracion_min": 30, "paciente": "Yesica Alvarez", "paciente_id": "p1", "tipo": "tratamiento",
+       "duracion_min": 30, "paciente": "Carla Medina", "paciente_id": "p1", "tipo": "tratamiento",
        "sesion": "sesión 4 de 8", "centro": "Fonoar La Plata", "estado": "programado",
        "atencion": "paciente clínico (voz)"}
 ALU = {"turno_id": "22222222-bbbb", "cuando": "mié 09/12 15:00", "fecha_hora_iso": "2026-12-09T18:00:00+00:00",
-       "duracion_min": 60, "paciente": "Lara Rozenfeld", "paciente_id": "p2", "tipo": "control", "sesion": "",
+       "duracion_min": 60, "paciente": "Elena Figueroa", "paciente_id": "p2", "tipo": "control", "sesion": "",
        "centro": "Fonoar La Plata", "estado": "programado", "atencion": "clase de canto (alumno, no es paciente)"}
 
 
@@ -84,13 +84,13 @@ def test_agenda_separa_pacientes_de_alumnos_y_avisa_si_no_llego_fonoar(monkeypat
     txt = A._texto_agenda(d, d, "Mañana")
     assert "🩺 Pacientes: ninguno cargado." in txt
     assert "todavía no llegó" in txt and "no digas" not in txt
-    assert txt.endswith("🎤 Clases de canto (1):\n• 15:00 Lara Rozenfeld")
+    assert txt.endswith("🎤 Clases de canto (1):\n• 15:00 Elena Figueroa")
     # Con la agenda de Fonoar cargada no hay aviso, y el paciente lleva su número de sesión.
     pac = dict(PAC, notas="Importado de la agenda de Fonoar")
     assert A.fonoar_sin_cargar("2026-12-09", "2026-12-09", [pac, ALU]) == ""
     monkeypatch.setattr(A, "h_agenda", lambda d="", h="": _agenda([pac, ALU]))
     txt = A._texto_agenda(d, d, "Mañana")
-    assert "• 09:30 Yesica Alvarez — tratamiento, sesión 4 de 8 (Fonoar La Plata)" in txt
+    assert "• 09:30 Carla Medina — tratamiento, sesión 4 de 8 (Fonoar La Plata)" in txt
 
 
 def test_aviso_fonoar_solo_miercoles_futuros(monkeypatch):
@@ -112,14 +112,14 @@ def test_pregunta_asistencia_una_vez_y_registra_con_boton(monkeypatch):
     ahora = datetime(2026, 12, 9, 10, 20, tzinfo=ZONA)
     assert A.preguntar_asistencia(ahora) == 1
     msg = tg[-1][1]
-    assert "Yesica Alvarez — sesión 4 de 8" in msg["text"]
+    assert "Carla Medina — sesión 4 de 8" in msg["text"]
     fila = msg["reply_markup"]["inline_keyboard"][0]
     assert [b["callback_data"] for b in fila] == ["as:v:11111111-aaaa", "as:f:11111111-aaaa", "as:c:11111111-aaaa"]
     assert A.preguntar_asistencia(ahora) == 0  # no repite
     # Toca «Faltó»: se marca no_asistio y se saca su fila.
     monkeypatch.setattr(A, "_turno", lambda tid: {"id": tid, "fecha_hora": "2026-12-09T12:30:00+00:00",
                                                   "paciente_id": "p1", "motivo": "Tratamiento",
-                                                  "pacientes": {"nombre_completo": "Yesica Alvarez"}})
+                                                  "pacientes": {"nombre_completo": "Carla Medina"}})
     monkeypatch.setattr(A, "_actualizar_turno", lambda tid, **c: cambios.append((tid, c)))
     import tratamiento
     monkeypatch.setattr(tratamiento, "tratamiento_paciente", lambda pid, sb=None, ahora=None: {
@@ -128,7 +128,7 @@ def test_pregunta_asistencia_una_vez_y_registra_con_boton(monkeypatch):
                           "message": {"chat": {"id": 555}, "message_id": 9, "reply_markup": msg["reply_markup"]}})
     assert cambios == [("11111111-aaaa", {"estado": "no_asistio"})]
     assert tg[-1][0] == "editMessageReplyMarkup" and tg[-1][1]["reply_markup"]["inline_keyboard"] == []
-    assert enviados[-1].startswith("❌ Yesica Alvarez") and "faltó" in enviados[-1] and "1 faltas" in enviados[-1]
+    assert enviados[-1].startswith("❌ Carla Medina") and "faltó" in enviados[-1] and "1 faltas" in enviados[-1]
 
 
 def test_previa_de_alumno_sin_datos_clinicos(monkeypatch):
@@ -136,4 +136,4 @@ def test_previa_de_alumno_sin_datos_clinicos(monkeypatch):
     import canto
     monkeypatch.setattr(canto, "resumen_alumno", lambda pid: ["• Repertorio: Alfonsina y el mar"])
     txt = A.texto_previa(ALU, 20)
-    assert txt == "🎤 En 20 min: clase de canto con Lara Rozenfeld — 15:00\n• Repertorio: Alfonsina y el mar"
+    assert txt == "🎤 En 20 min: clase de canto con Elena Figueroa — 15:00\n• Repertorio: Alfonsina y el mar"

@@ -9,15 +9,15 @@ from planilla_canto import NOTA_PLANILLA, clases_proximas, importar_planilla, pa
 
 FILAS = [
     ["DÍA", "HORA", "ALUMNOS", "EDAD", "DNI", "CELULAR", "EMAIL", "NOVIEMBRE", "DICIEMBRE"],
-    ["MIÉRCOLES", "15 HS", "Lara Rozenfeld", "18", "48430880", "2216331302", "",
+    ["MIÉRCOLES", "15 HS", "Elena Figueroa", "18", "40111222", "2215550101", "",
      "$20.000 por TRF el 4/11 / 60.000 por TRF el 11/11", ""],
-    ["18/11 a las 6 hs y 25/11 a las 10 am", "16 HS", "Juan Ignacio Soracco", "14", "52698207",
-     "1141902615", "mama@ejemplo.com", ".80.000 por TRF el 10/11", "Tiene 1 clase a favor"],
+    ["18/11 a las 6 hs y 25/11 a las 10 am", "16 HS", "Juan Ignacio Bertotti", "14", "50333444",
+     "1155550102", "mama@ejemplo.com", ".80.000 por TRF el 10/11", "Tiene 1 clase a favor"],
     ["MIÉRCOLES", "17 HS", "", "", "", "", "", "", ""],
     [],
     ["Liquidacion Matias Perez- NOVIEMBRE", "", "", ""],
     ["ACTIVIDAD", "ALUMNOS", "PAGO", "DOCENTE 60%"],
-    ["Canto individual", "Lara Rozenfeld", "$80,000", "$48,000"],
+    ["Canto individual", "Elena Figueroa", "$80,000", "$48,000"],
     ["", "", "$160,000", "$96,000"],
 ]
 HOY = date(2026, 11, 18)
@@ -25,8 +25,8 @@ HOY = date(2026, 11, 18)
 
 def test_horarios_reemplazos_y_pagos():
     d = parsear_planilla(FILAS, hoy=HOY)
-    lara, juan = d["alumnos"]
-    assert (lara["dia_semana"], lara["hora"]) == (2, (15, 0))
+    elena, juan = d["alumnos"]
+    assert (elena["dia_semana"], elena["hora"]) == (2, (15, 0))
     assert juan["hora"] == (16, 0)
     assert juan["pagos"] == {"Noviembre": ".80.000 por TRF el 10/11", "Diciembre": "Tiene 1 clase a favor"}
     clases = [(f.isoformat(), h) for f, h in clases_proximas(juan, HOY)]
@@ -94,19 +94,19 @@ class _Base:
 
 def test_importa_sin_duplicar_y_respeta_la_agenda_de_fonoar():
     # Juan ya existe (vino por la agenda de Fonoar) con un turno el 18/11 a las 10.
-    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Soracco", "dni": None,
+    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Bertotti", "dni": None,
                              "telefono": "", "centro": "fonoar_la_plata"}],
                  turnos=[{"id": "t1", "paciente_id": "p-juan", "fecha_hora": "2026-11-18T10:00:00-03:00"}])
     r = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
     assert (r["alumnos_nuevos"], r["alumnos_actualizados"]) == (1, 1)
     juan = base.t["pacientes"][0]
-    assert juan["tipo_atencion"] == "canto" and juan["telefono"] == "1141902615" and juan["dni"] == "52698207"
+    assert juan["tipo_atencion"] == "canto" and juan["telefono"] == "1155550102" and juan["dni"] == "50333444"
     assert juan["datos_canto"]["pagos"]["Diciembre"] == "Tiene 1 clase a favor"
     fechas_juan = sorted(t["fecha_hora"] for t in base.t["turnos"] if t["paciente_id"] == "p-juan")
     assert fechas_juan[0] == "2026-11-18T10:00:00-03:00"  # no se agrega otra clase el 18/11
     assert "2026-11-25T10:00:00-03:00" in fechas_juan and "2026-12-02T16:00:00-03:00" in fechas_juan
-    lara = next(p for p in base.t["pacientes"] if p["nombre_completo"] == "Lara Rozenfeld")
-    assert lara["centro"] == "fonoar_la_plata" and lara["tipo_atencion"] == "canto"
+    elena = next(p for p in base.t["pacientes"] if p["nombre_completo"] == "Elena Figueroa")
+    assert elena["centro"] == "fonoar_la_plata" and elena["tipo_atencion"] == "canto"
     # Correr de nuevo (el script corre cada día): nada nuevo.
     r2 = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
     assert (r2["alumnos_nuevos"], r2["clases_nuevas"]) == (0, 0)
@@ -117,28 +117,28 @@ def _clases(base, pid):
 
 
 def test_la_planilla_manda_mueve_cancela_y_no_toca_el_pasado():
-    base = _Base(pacientes=[{"id": "p-lara", "nombre_completo": "Lara Rozenfeld", "dni": "48430880"}])
+    base = _Base(pacientes=[{"id": "p-elena", "nombre_completo": "Elena Figueroa", "dni": "40111222"}])
     importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
-    assert ("2026-11-25T15:00:00-03:00", "programado") in _clases(base, "p-lara")
+    assert ("2026-11-25T15:00:00-03:00", "programado") in _clases(base, "p-elena")
 
-    # Le cambian la hora a Lara (15 → 18 h) desde el 20/11: se mueven sus clases futuras.
+    # Le cambian la hora a Elena (15 → 18 h) desde el 20/11: se mueven sus clases futuras.
     filas = [list(f) for f in FILAS]
     filas[1][1] = "18 HS"
     from datetime import datetime
     from fechas import ZONA
     ahora = datetime(2026, 11, 20, 10, 0, tzinfo=ZONA)
     r = importar_planilla(parsear_planilla(filas, hoy=ahora.date()), sb=base, hoy=ahora.date(), ahora=ahora)
-    clases = _clases(base, "p-lara")
+    clases = _clases(base, "p-elena")
     assert ("2026-11-18T15:00:00-03:00", "programado") in clases  # la clase pasada queda igual
     assert ("2026-11-25T18:00:00-03:00", "programado") in clases
     assert not any(f.startswith("2026-11-25T15") for f, _ in clases)
     assert (r["clases_movidas"], r["clases_nuevas"]) == (4, 0)
     assert any("pasa de 15:00 a 18:00" in c for c in r["cambios"])
 
-    # Lara sale de la planilla: se cancelan sus clases futuras (no se borran).
-    sin_lara = [f for f in filas if "Lara" not in "".join(f) or f[0] == "Canto individual"]
+    # Elena sale de la planilla: se cancelan sus clases futuras (no se borran).
+    sin_lara = [f for f in filas if "Elena" not in "".join(f) or f[0] == "Canto individual"]
     r = importar_planilla(parsear_planilla(sin_lara, hoy=ahora.date()), sb=base, hoy=ahora.date(), ahora=ahora)
-    futuras = [e for f, e in _clases(base, "p-lara") if f >= "2026-11-21"]
+    futuras = [e for f, e in _clases(base, "p-elena") if f >= "2026-11-21"]
     assert futuras and set(futuras) == {"cancelado"} and r["clases_canceladas"] == len(futuras)
 
     # Vuelve a la planilla: se crean de nuevo (las canceladas no cuentan como "ya tiene clase").
@@ -147,7 +147,7 @@ def test_la_planilla_manda_mueve_cancela_y_no_toca_el_pasado():
 
 
 def test_no_toca_clases_que_no_vienen_de_la_planilla():
-    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Soracco", "dni": None}],
+    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Bertotti", "dni": None}],
                  turnos=[{"id": "t1", "paciente_id": "p-juan", "fecha_hora": "2026-11-25T11:00:00-03:00",
                           "estado": "programado", "notas": "Importado de la agenda de Fonoar"}])
     r = importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
@@ -156,18 +156,18 @@ def test_no_toca_clases_que_no_vienen_de_la_planilla():
 
 
 def test_nombre_completado_en_la_planilla_es_el_mismo_alumno_y_no_pisa_su_repertorio():
-    # «Marta» (miércoles 17 h) pasa a figurar como «Marta Mandarano»: no se duplica.
-    base = _Base(pacientes=[{"id": "p-marta", "nombre_completo": "Marta", "tipo_atencion": "canto",
+    # «Rosa» (miércoles 17 h) pasa a figurar como «Rosa Quiroga»: no se duplica.
+    base = _Base(pacientes=[{"id": "p-rosa", "nombre_completo": "Rosa", "tipo_atencion": "canto",
                              "origen": "planilla_canto",
                              "datos_canto": {"horario": "Miercoles 17:00",
                                              "repertorio": [{"id": "r1", "titulo": "Zamba para olvidar"}]}}])
-    filas = FILAS[:3] + [["MIÉRCOLES", "17 HS", "Marta Mandarano", "60", "", "", "", "", ""]] + FILAS[4:]
+    filas = FILAS[:3] + [["MIÉRCOLES", "17 HS", "Rosa Quiroga", "60", "", "", "", "", ""]] + FILAS[4:]
     r = importar_planilla(parsear_planilla(filas, hoy=HOY), sb=base, hoy=HOY)
-    martas = [p for p in base.t["pacientes"] if "Marta" in p["nombre_completo"]]
-    assert len(martas) == 1 and martas[0]["nombre_completo"] == "Marta Mandarano"
-    assert martas[0]["datos_canto"]["repertorio"][0]["titulo"] == "Zamba para olvidar"
-    assert martas[0]["datos_canto"]["edad"] == "60"
-    assert any("ahora figura como Marta Mandarano" in c for c in r["cambios"])
+    rosas = [p for p in base.t["pacientes"] if "Rosa" in p["nombre_completo"]]
+    assert len(rosas) == 1 and rosas[0]["nombre_completo"] == "Rosa Quiroga"
+    assert rosas[0]["datos_canto"]["repertorio"][0]["titulo"] == "Zamba para olvidar"
+    assert rosas[0]["datos_canto"]["edad"] == "60"
+    assert any("ahora figura como Rosa Quiroga" in c for c in r["cambios"])
 
 
 def test_libre_escrito_en_la_planilla_no_es_un_alumno():

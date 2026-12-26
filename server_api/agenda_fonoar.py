@@ -5,9 +5,9 @@ consultorio con asunto "Fonoar: Turnos del DD/MM/AAAA Mat: NNNN" y una tabla:
 
     Hora | Paciente | O.Social | Telefono
     Estudios                                  ← fila de sección
-    09:30 | ALVAREZ YESICA TTO | IOMA |
-    10:00 | CLASE DE CANTO JUAN SORACCO | |
-    14:30 | PINEYRO JAVIER EVAL | PARTICULAR |
+    09:30 | MEDINA CARLA TTO | IOMA |
+    10:00 | CLASE DE CANTO JUAN BERTOTTI | |
+    14:30 | FERREYRA JAVIER EVAL | PARTICULAR |
 
 El campo Paciente trae el nombre (APELLIDO NOMBRE) y códigos: TTO =
 tratamiento, EVAL = evaluación, prefijo "CLASE DE CANTO" = clase.
@@ -58,7 +58,7 @@ CODIGOS_TIPO = {
 }
 TIPO_TEXTO = {"terapia": "Tratamiento", "evaluacion": "Evaluación",
               "control": "Control", "primera_vez": "Primera vez"}
-# «CANTO» en cualquier lugar = alumno de canto («CANTO JUAN SORACCO», «SORACCO JUAN
+# «CANTO» en cualquier lugar = alumno de canto («CANTO JUAN BERTOTTI», «BERTOTTI JUAN
 # (CANTO)»). «DEL CANTO» es un apellido.
 _CANTO = re.compile(r"[(\[]?\b(?<!\bdel )(?:(?:clases?|alumn[oa]s?)\s+)?(?:de\s+)?(?<!\bdel )canto\b[)\]]?", re.IGNORECASE)
 OBRAS_CONOCIDAS = {
@@ -150,7 +150,7 @@ def _es_comentario(nombre: str) -> bool:
 
 
 def interpretar_paciente(campo: str) -> dict:
-    """'ALVAREZ YESICA TTO' → nombre, tipo y motivo."""
+    """'MEDINA CARLA TTO' → nombre, tipo y motivo."""
     texto = re.sub(r"\s+", " ", (campo or "").strip()).strip(_FLECHAS)
     motivo = ""
     if _CANTO.search(texto):
