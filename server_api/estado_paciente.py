@@ -79,7 +79,7 @@ def _pasadas(sesiones: list) -> list:
 
 def estado_automatico(tr: dict, previas=None, evaluada_por: str = "") -> str:
     a = tr["actual"]
-    vigentes = [s for s in tr["sesiones"] if s["condicion"] not in ("faltó", "canceló")]
+    vigentes = [s for s in tr["sesiones"] if s["condicion"] not in ("faltó", "canceló", "tentativo")]
     if vigentes and vigentes[-1].get("apto"):
         return "apto"  # Fonoar lo aclaró en la agenda
     ciclo = tr["sesiones"][-1]["ciclo"] if tr["sesiones"] else 0

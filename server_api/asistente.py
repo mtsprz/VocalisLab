@@ -63,6 +63,7 @@ _ADJUNTOS: dict = {}           # chat_id → {file_id, clase, mime, nombre, venc
 _UPDATES_VISTOS: deque = deque(maxlen=200)
 _CACHE_CONFIG: dict = {}
 
+PENDIENTES = ("programado", "confirmado", "tentativo")  # todavía no se sabe si vino
 TIPO_TURNO = {"terapia": "tratamiento", "evaluacion": "evaluación", "control": "control",
               "primera_vez": "primera vez", "seguimiento": "seguimiento"}
 NOMBRE_CENTRO = {"fonoar_la_plata": "Fonoar La Plata", "due_brandsen": "DUE Brandsen",
@@ -782,7 +783,7 @@ class _PedidoFalso:
 
 
 def _turno(turno_id: str) -> dict:
-    filas = (_sb().table("turnos").select("id, fecha_hora, duracion_min, tipo, estado, notas, motivo, "
+    filas = (_sb().table("turnos").select("id, fecha_hora, duracion_min, tipo, estado, notas, motivo, modalidad, "
                                           "paciente_id, pacientes(nombre_completo, tipo_atencion)")
              .eq("id", turno_id).execute().data or [])
     return filas[0] if filas else {}
@@ -842,7 +843,7 @@ def _superpuestos(fecha_hora: str, duracion: int, excluir: str = "") -> list:
 
 
 def p_agendar(paciente_id: str, fecha: str, hora: str, duracion_min: int = 45, tipo: str = "control",
-              modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz") -> dict:
+              modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz", tentativo: bool = False) -> dict:
     nombre = _nombre_paciente(paciente_id)
     if not nombre:
         return {"error": "Paciente inexistente: buscalo primero con buscar_paciente."}
@@ -852,20 +853,21 @@ def p_agendar(paciente_id: str, fecha: str, hora: str, duracion_min: int = 45, t
     aviso = _controles_fecha(fh)
     choques = _superpuestos(fh, int(duracion_min or 45))
     aviso += f"\n⚠️ Se superpone con: {', '.join(choques)}" if choques else ""
-    return {"resumen": f"Agendar a {nombre} el {_cuando_largo(fh)} ({int(duracion_min or 45)} min, "
+    return {"resumen": f"Agendar{' TENTATIVO' if tentativo else ''} a {nombre} el {_cuando_largo(fh)} ({int(duracion_min or 45)} min, "
                        f"{TIPO_TURNO[tipo]}, {str(modalidad).lower()}). Motivo: {motivo}.{aviso}"}
 
 
 def e_agendar(paciente_id: str, fecha: str, hora: str, duracion_min: int = 45, tipo: str = "control",
-              modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz") -> dict:
+              modalidad: str = "PRESENCIAL", motivo: str = "Consulta de Voz", tentativo: bool = False) -> dict:
     from api_clinica import crear_turno
     _llamar(crear_turno(paciente_id=paciente_id, fecha_hora=_fecha_hora(fecha, hora),
                         duracion_min=int(duracion_min or 45), tipo=tipo, modalidad=modalidad, motivo=motivo,
+                        estado="tentativo" if tentativo else "programado",
                         notas="Agendado desde el asistente de Telegram", user_id=_google_id() or None,
                         sincronizar_google=bool(_google_id())))
     extra = ("" if _google_id() else
              " Si lo querés en Google Calendar, sincronizalo desde la agenda de la app.")
-    return {"texto": f"✅ Turno agendado: {_nombre_paciente(paciente_id)}, {_cuando_largo(_fecha_hora(fecha, hora))}.{extra}"}
+    return {"texto": f"✅ Turno {'tentativo ' if tentativo else ''}agendado: {_nombre_paciente(paciente_id)}, {_cuando_largo(_fecha_hora(fecha, hora))}.{extra}"}
 
 
 def _google_id() -> str:
@@ -884,7 +886,10 @@ def _actualizar_turno(turno_id: str, **cambios):
     return _llamar(actualizar_turno(turno_id, **campos))
 
 
-def p_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
+RESUELTOS = ("no_asistio", "cancelado", "completado")  # moverlos borraría lo que pasó ese día
+
+
+def p_reprogramar(turno_id: str, fecha: str, hora: str, tentativo: bool = False) -> dict:
     t = _turno(turno_id)
     if not t:
         return {"error": "Turno inexistente: consultá la agenda para obtener el turno_id."}
@@ -892,20 +897,30 @@ def p_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
     aviso = _controles_fecha(fh)
     choques = _superpuestos(fh, int(t.get("duracion_min") or 45), excluir=turno_id)
     aviso += f"\n⚠️ Se superpone con: {', '.join(choques)}" if choques else ""
-    return {"resumen": f"Pasar el turno de {(t.get('pacientes') or {}).get('nombre_completo')} del "
-                       f"{_cuando_largo(t['fecha_hora'])} al {_cuando_largo(fh)}.{aviso}"}
+    como = " como TENTATIVO" if tentativo else ""
+    nombre = (t.get("pacientes") or {}).get("nombre_completo")
+    if t.get("estado") in RESUELTOS:
+        return {"resumen": f"Nuevo turno para {nombre} el {_cuando_largo(fh)}{como}. El del "
+                           f"{_cuando_largo(t['fecha_hora'])} queda como está.{aviso}"}
+    return {"resumen": f"Pasar el turno de {nombre} del {_cuando_largo(t['fecha_hora'])} al "
+                       f"{_cuando_largo(fh)}{como}.{aviso}"}
 
 
-def e_reprogramar(turno_id: str, fecha: str, hora: str) -> dict:
+def e_reprogramar(turno_id: str, fecha: str, hora: str, tentativo: bool = False) -> dict:
     from agenda_fonoar import nota_movida
-    notas = _turno(turno_id).get("notas")
-    _actualizar_turno(turno_id, fecha_hora=_fecha_hora(fecha, hora),
+    t = _turno(turno_id)
+    if t.get("estado") in RESUELTOS:
+        return e_agendar(t["paciente_id"], fecha, hora, t.get("duracion_min") or 45, t.get("tipo") or "control",
+                         t.get("modalidad") or "PRESENCIAL", t.get("motivo") or "Consulta de Voz", tentativo)
+    notas = t.get("notas")
+    _actualizar_turno(turno_id, fecha_hora=_fecha_hora(fecha, hora), **({"estado": "tentativo"} if tentativo else {}),
                       **({"notas": nota_movida(notas)} if notas and nota_movida(notas) != notas else {}))
     return {"texto": f"✅ Turno reprogramado al {_cuando_largo(_fecha_hora(fecha, hora))}."}
 
 
 ESTADOS = {"cancelado": "cancelar", "confirmado": "marcar como confirmado", "completado": "marcar como realizado",
-           "no_asistio": "marcar como ausente (faltó)", "programado": "volver a programado"}
+           "no_asistio": "marcar como ausente (faltó)", "programado": "volver a programado",
+           "tentativo": "dejar tentativo (falta confirmar con el paciente)"}
 
 
 def p_estado_turno(turno_id: str, estado: str) -> dict:
@@ -1425,9 +1440,11 @@ ACCIONES = {
     "agendar_turno": (p_agendar, e_agendar,
                       "Agenda un turno. args: {paciente_id, fecha: COMO LA DIJO MATÍAS ('jueves', 'mañana', '26/11', "
                       "'26 de noviembre'), hora: como la dijo ('10', '10:30', '5 de la tarde'), duracion_min?: 45, "
-                      f"tipo?: uno de {list(TIPO_TURNO)}, modalidad?: 'PRESENCIAL'|'VIRTUAL', motivo?}}"),
+                      f"tipo?: uno de {list(TIPO_TURNO)}, modalidad?: 'PRESENCIAL'|'VIRTUAL', motivo?, tentativo?: true si falta confirmarlo con el paciente}}"),
     "reprogramar_turno": (p_reprogramar, e_reprogramar,
-                          "Cambia fecha/hora de un turno. args: {turno_id, fecha: como la dijo Matías, hora: como la dijo}"),
+                          "Cambia fecha/hora de un turno. args: {turno_id, fecha: como la dijo Matías, hora: como la dijo, "
+                          "tentativo?: true si falta confirmarlo con el paciente}. Si faltó o canceló, eso queda "
+                          "registrado y se crea el turno nuevo."),
     "estado_turno": (p_estado_turno, e_estado_turno,
                      f"Cancela o marca un turno. args: {{turno_id, estado: uno de {list(ESTADOS)}}}"),
     "anotar_turno": (p_anotar, e_anotar, "Agrega una nota clínica breve a un turno. args: {turno_id, texto}"),
@@ -1681,7 +1698,7 @@ def p_evolucion(paciente_id: str, texto: str, turno_id: str = "", marcar_realiza
         return {"error": "Ese paciente no tuvo turno en los últimos 3 días: preguntá a qué turno va; si "
                          "la sesión se hizo y no figura, usá agregar_sesion con la nota."}
     nombre = (t.get("pacientes") or {}).get("nombre_completo") or _nombre_paciente(paciente_id)
-    extra = " y marcarlo como realizado" if marcar_realizado and t.get("estado") in ("programado", "confirmado") else ""
+    extra = " y marcarlo como realizado" if marcar_realizado and t.get("estado") in PENDIENTES else ""
     return {"resumen": f"Guardar la evolución de {nombre} en el turno del {_fecha_txt(t['fecha_hora'])}{extra}:\n"
                        f"{str(texto).strip()[:1500]}"}
 
@@ -1692,7 +1709,7 @@ def e_evolucion(paciente_id: str, texto: str, turno_id: str = "", marcar_realiza
     sello = _ahora().strftime("%d/%m %H:%M")
     nuevas = (previo + "\n\n" if previo else "") + f"[{sello} · Evolución] {str(texto).strip()[:3000]}"
     cambios = {"notas": nuevas}
-    if marcar_realizado and t.get("estado") in ("programado", "confirmado"):
+    if marcar_realizado and t.get("estado") in PENDIENTES:
         cambios["estado"] = "completado"
     _actualizar_turno(t["id"], **cambios)
     return {"texto": "✅ Evolución guardada en la historia" + (" y turno marcado como realizado." if "estado" in cambios else ".")}
@@ -1762,7 +1779,8 @@ def texto_previa(turno: dict, minutos: int) -> str:
     eval_lineas, _ = evaluacion_previa(turno, est)
     lineas = eval_lineas + [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
               + (f", {turno['sesion']}" if turno.get("sesion") else "")
-              + (f" ({turno['centro']})" if turno.get("centro") else "")]
+              + (f" ({turno['centro']})" if turno.get("centro") else "")
+              + (" · TENTATIVO, falta confirmar" if turno.get("estado") == "tentativo" else "")]
     if f.get("datos_que_faltan"):
         lineas.append(f"📋 Pedile: {', '.join(f['datos_que_faltan'])} (me los podés dictar)")
     an = f.get("anamnesis") or {}
@@ -2480,7 +2498,8 @@ def _sistema() -> str:
         "- Tratamiento: en Fonoar EVAL = evaluación (aparte, no es sesión de tratamiento) y TTO = tratamiento; en general son 8 "
         "sesiones. Cada turno clínico trae 'sesion' («sesión 3 de 8», o «3ª registrada» si falta saber "
         "cuántas tuvo antes de la app: preguntalo y usá fijar_sesion). Para marcar asistencia usá "
-        "estado_turno (completado = vino, no_asistio = faltó, cancelado = canceló).\n\n"
+        "estado_turno (completado = vino, no_asistio = faltó, cancelado = canceló). «Tentativo» = horario guardado "
+        "que falta confirmar con el paciente; al confirmarse pasa a programado.\n\n"
         f"Herramientas (lectura):\n{lista}\n\nAcciones (requieren confirmación):\n{acciones}\n\n"
         "Respondé SIEMPRE un único objeto JSON, sin texto fuera de él, con una de estas formas:\n"
         '{"accion": "herramienta", "nombre": "<herramienta o acción>", "args": {...}}\n'
@@ -2784,7 +2803,8 @@ COMANDOS = [
 ]
 
 
-ESTADO_TXT = {"completado": "asistió", "no_asistio": "faltó", "confirmado": "confirmado"}
+ESTADO_TXT = {"completado": "asistió", "no_asistio": "faltó", "confirmado": "confirmado",
+              "tentativo": "TENTATIVO, falta confirmar"}
 
 
 def _lineas_turnos(turnos: list, varios_dias: bool, canto: bool) -> list:
@@ -3056,7 +3076,7 @@ def asistencia_sin_confirmar(ahora: datetime = None, dias: int = 7, margen_min: 
     ag = h_agenda((ahora.date() - timedelta(days=dias)).isoformat(), ahora.date().isoformat())
     salida = []
     for t in ag["turnos"]:
-        if t.get("estado") not in ("programado", "confirmado"):
+        if t.get("estado") not in PENDIENTES:
             continue
         ini = a_ar(t.get("fecha_hora_iso") or "")
         if not ini:

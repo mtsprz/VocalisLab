@@ -1255,6 +1255,12 @@ async def exportar_plantilla_cuadernillo(request: Request):
 
 # ─── AGENDA / TURNOS ────────────────────────────────────────
 
+def _falta_tentativo(error) -> None:
+    if "turnos_estado_check" in str(getattr(error, "detail", error)):
+        raise HTTPException(status_code=409, detail="Falta activar «Tentativo» en la base: hay que correr en Supabase "
+                                                    "supabase/migracion_2026_12_tentativo.sql.")
+
+
 @router.post("/api/turnos")
 async def crear_turno(
     paciente_id: str = Form(...),
@@ -1266,7 +1272,9 @@ async def crear_turno(
     notas: str = Form(""),
     user_id: Optional[str] = Form(None),
     sincronizar_google: bool = Form(False),
+    estado: str = Form("programado"),
 ):
+    estado = "tentativo" if estado == "tentativo" else "programado"  # (también se llama sin pasar por la web)
     meet_link = None
     google_event_id = None
     google_sync: dict = {"intentado": bool(sincronizar_google and user_id), "ok": False, "detalle": ""}
@@ -1290,7 +1298,7 @@ async def crear_turno(
             from google_calendar import create_calendar_event
             g_resp = await create_calendar_event(
                 user_id=user_id,
-                summary=f"Atención Vocal: {paciente_nombre}",
+                summary=f"{'(Tentativo) ' if estado == 'tentativo' else ''}Atención Vocal: {paciente_nombre}",
                 description=f"Consulta Fonoaudiológica — Consultorio de Voz.\nModalidad: {modalidad}\nMotivo: {motivo}\n{notas}".strip(),
                 start_datetime=start_dt.isoformat(),
                 end_datetime=end_dt.isoformat(),
@@ -1325,7 +1333,7 @@ async def crear_turno(
         "notas": notas,
         "meet_link": meet_link,
         "google_event_id": google_event_id,
-        "estado": "programado",
+        "estado": estado,
     }
     # Insert tolerante: si la DB no tiene aún meet_link/google_event_id,
     # quitarlas y reintentar (la cita se guarda igual, sin link).
@@ -1336,6 +1344,13 @@ async def crear_turno(
                 result["google_sync"] = google_sync
             return JSONResponse(content=result)
         except Exception as e_ins:
+            if google_event_id and "turnos_estado_check" in str(getattr(e_ins, "detail", e_ins)):
+                try:  # el turno no se guardó: que no quede suelto en Google
+                    from google_calendar import delete_calendar_event
+                    await delete_calendar_event(google_event_id, user_id)
+                except Exception as e_g:
+                    print(f"[api_clinica] Quedó un evento suelto en Google: {e_g}")
+            _falta_tentativo(e_ins)
             col = _missing_column(str(e_ins))
             if col and col in data:
                 data.pop(col, None)
@@ -1455,6 +1470,13 @@ async def actualizar_turno(
     if zoom_password is not None: data["zoom_password"] = zoom_password
     if zoom_join_url is not None: data["zoom_join_url"] = zoom_join_url
 
+    if estado == "tentativo" and supabase:  # si la base no lo admite, se corta antes de tocar Google
+        try:
+            _db_update("turnos", turno_id, {"estado": estado})
+        except Exception as e_est:
+            _falta_tentativo(e_est)
+            raise
+
     # Sincronizar cambios con Google Calendar (patch o creación con Meet)
     if sincronizar_google and user_id and supabase:
         try:
@@ -1476,7 +1498,7 @@ async def actualizar_turno(
                 if pr.data:
                     p_nombre = pr.data[0].get("nombre_completo", "Paciente")
                     p_email = pr.data[0].get("email", "")
-            summary = f"Atención Vocal: {p_nombre}"
+            summary = f"{'(Tentativo) ' if merged.get('estado') == 'tentativo' else ''}Atención Vocal: {p_nombre}"
             desc = (f"Consulta Fonoaudiológica — Consultorio de Voz.\n"
                     f"Modalidad: {mod}\nMotivo: {merged.get('motivo', '')}\n"
                     f"{merged.get('notas', '')}").strip()
@@ -1546,6 +1568,7 @@ async def actualizar_turno(
             result = _db_update("turnos", turno_id, data)
             return JSONResponse(content=result)
         except Exception as e_upd:
+            _falta_tentativo(e_upd)
             col = _missing_column(str(e_upd))
             if col and col in data:
                 data.pop(col, None)

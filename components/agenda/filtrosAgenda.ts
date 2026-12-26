@@ -80,5 +80,5 @@ export function pasaFiltroCentro(t: any, filtro: FiltroCentro): boolean {
 /** El turno ya terminó y nadie marcó si vino. */
 export function sinConfirmar(t: any, ahora: number = Date.now()): boolean {
   const fin = new Date(t.fecha_hora).getTime() + (Number(t.duracion_min) || 45) * 60000;
-  return ['programado', 'confirmado', undefined, null, ''].includes(t.estado) && fin < ahora;
+  return ['programado', 'confirmado', 'tentativo', undefined, null, ''].includes(t.estado) && fin < ahora;
 }

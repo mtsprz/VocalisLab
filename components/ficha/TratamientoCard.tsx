@@ -15,7 +15,7 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
 const COLOR: Record<string, string> = {
   'asistió': 'bg-emerald-500 text-white', 'faltó': 'bg-red-500 text-white', 'canceló': 'bg-gray-400 text-white',
-  'sin confirmar': 'bg-amber-400 text-white', 'próxima': 'bg-white dark:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-white/20',
+  'sin confirmar': 'bg-amber-400 text-white', tentativo: 'bg-white dark:bg-white/10 text-amber-800 dark:text-amber-200 border border-dashed border-amber-500', 'próxima': 'bg-white dark:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-white/20',
 };
 
 export default function TratamientoCard({ pacienteId }: { pacienteId: string }) {
@@ -95,7 +95,7 @@ export default function TratamientoCard({ pacienteId }: { pacienteId: string }) 
             {delCiclo.map((s: any) => (
               <div key={s.turno_id} className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${COLOR[s.condicion] || ''}`}
                 title={`${new Date(s.fecha_hora).toLocaleString('es-AR')} · ${s.tipo} · ${s.condicion}`}>
-                {s.es_evaluacion ? 'Eval.' : s.numero ? (relativo ? `${s.numero}ª reg.` : `${s.numero}/${plan}`) : (s.condicion === 'faltó' ? 'Faltó' : 'Canc.')}
+                {s.es_evaluacion ? 'Eval.' : s.numero ? (relativo ? `${s.numero}ª reg.` : `${s.numero}/${plan}`) : (s.condicion === 'faltó' ? 'Faltó' : s.condicion === 'tentativo' ? 'Tentativo' : s.condicion === 'canceló' ? 'Canc.' : '—')}
                 <span className="opacity-80 ml-1">{new Date(s.fecha_hora).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })}</span>
                 {s.condicion === 'sin confirmar' && (
                   <span className="ml-1 inline-flex gap-0.5">

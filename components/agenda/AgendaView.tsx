@@ -33,6 +33,7 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
   const [loading, setLoading] = useState(true);
   const [modalNuevoAbierto, setModalNuevoAbierto] = useState(false);
   const [turnoEditar, setTurnoEditar] = useState<any | null>(null);
+  const [turnoReprogramar, setTurnoReprogramar] = useState<any | null>(null);
   const [turnoZoom, setTurnoZoom] = useState<any | null>(null);
   // Vista y centro elegidos se recuerdan (por defecto: el día de hoy).
   const [formato, setFormatoEstado] = useState<VistaFormato>(() => {
@@ -112,6 +113,12 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
     try {
       const fd = new FormData();
       fd.append('estado', nuevoEstado);
+      // El evento de Google dice «(Tentativo)»: hay que actualizarlo al confirmar o al dejarlo tentativo.
+      const previo = turnos.find(t => t.id === turnoId);
+      if (user?.id && previo?.google_event_id && (previo.estado === 'tentativo') !== (nuevoEstado === 'tentativo') && nuevoEstado !== 'cancelado') {
+        fd.append('user_id', user.id);
+        fd.append('sincronizar_google', 'true');
+      }
       const r = await fetch(`${BACKEND_URL}/api/turnos/${turnoId}`, { method: 'PUT', body: fd });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
@@ -413,6 +420,7 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
                 onActualizarEstado={handleActualizarEstado}
                 onEliminarTurno={handleEliminarTurno}
                 onEditarTurno={(t) => { setTurnoEditar(t); setModalNuevoAbierto(true); }}
+                onReprogramar={(t) => { setTurnoReprogramar(t); setModalNuevoAbierto(true); }}
                 onZoom={(t) => setTurnoZoom(t)}
                 onIngresarVideoconferencia={onVideoconferencia}
               />
@@ -484,9 +492,10 @@ export default function AgendaView({ onNavigate, onSelectPaciente, onVideoconfer
       {/* Modal Nuevo / Editar Turno */}
       <NuevoTurnoModal
         isOpen={modalNuevoAbierto}
-        onClose={() => { setModalNuevoAbierto(false); setTurnoEditar(null); }}
+        onClose={() => { setModalNuevoAbierto(false); setTurnoEditar(null); setTurnoReprogramar(null); }}
         onTurnoCreado={() => { cargarAgenda(); setTurnoEditar(null); }}
         turnoEditar={turnoEditar}
+        turnoReprogramar={turnoReprogramar}
       />
 
       {/* Modal Teleconsulta Zoom */}

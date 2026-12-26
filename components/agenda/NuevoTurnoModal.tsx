@@ -19,6 +19,8 @@ interface Props {
   onTurnoCreado: () => void;
   pacientePreseleccionadoId?: string | null;
   turnoEditar?: any | null;
+  /** Faltó o canceló: se da un turno nuevo con los mismos datos y el anterior queda registrado. */
+  turnoReprogramar?: any | null;
 }
 
 export default function NuevoTurnoModal({
@@ -27,6 +29,7 @@ export default function NuevoTurnoModal({
   onTurnoCreado,
   pacientePreseleccionadoId,
   turnoEditar,
+  turnoReprogramar,
 }: Props) {
   const { user } = useAuth();
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -39,6 +42,7 @@ export default function NuevoTurnoModal({
   const [motivo, setMotivo] = useState('Evaluación y Diagnóstico Bioacústico');
   const [tipo, setTipo] = useState('control');
   const [notas, setNotas] = useState('');
+  const [tentativo, setTentativo] = useState(false);
   const [syncGoogle, setSyncGoogle] = useState(true);
   const [crearZoom, setCrearZoom] = useState(true);
   const [guardando, setGuardando] = useState(false);
@@ -48,7 +52,19 @@ export default function NuevoTurnoModal({
   useEffect(() => {
     if (isOpen) {
       cargarPacientes();
-      if (turnoEditar) {
+      const base = turnoEditar || turnoReprogramar;
+      setTentativo(turnoEditar?.estado === 'tentativo');
+      if (turnoReprogramar && !turnoEditar) {
+        const d = new Date(turnoReprogramar.fecha_hora);
+        setPacienteId(base.paciente_id);
+        setHoraInicio(d.toLocaleTimeString('en-GB', { timeZone: ZONA_AR, hour: '2-digit', minute: '2-digit' }));
+        // Mismo día de la semana, la próxima vez que caiga.
+        do { d.setDate(d.getDate() + 7); } while (d.getTime() < Date.now());
+        setFecha(diaLocal(d));
+        setDuracionMin(base.duracion_min || 45);
+        setModalidad(String(base.modalidad).toUpperCase() === 'VIRTUAL' ? 'VIRTUAL' : 'PRESENCIAL');
+        setMotivo(base.motivo || 'Consulta de Voz'); setTipo(base.tipo || 'control'); setNotas('');
+      } else if (turnoEditar) {
         // Modo edición: precargar valores del turno
         if (turnoEditar.paciente_id) setPacienteId(turnoEditar.paciente_id);
         if (turnoEditar.fecha_hora) {
@@ -65,7 +81,7 @@ export default function NuevoTurnoModal({
         setPacienteId(pacientePreseleccionadoId);
       }
     }
-  }, [isOpen, pacientePreseleccionadoId, turnoEditar]);
+  }, [isOpen, pacientePreseleccionadoId, turnoEditar, turnoReprogramar]);
 
   const cargarPacientes = async () => {
     try {
@@ -103,6 +119,8 @@ export default function NuevoTurnoModal({
       fd.append('modalidad', modalidad);
       fd.append('motivo', motivo);
       fd.append('notas', notas);
+      if (!turnoEditar) fd.append('estado', tentativo ? 'tentativo' : 'programado');
+      else if (tentativo !== (turnoEditar.estado === 'tentativo')) fd.append('estado', tentativo ? 'tentativo' : 'programado');
       if (user?.id) fd.append('user_id', user.id);
       fd.append('sincronizar_google', String(syncGoogle && Boolean(user?.id)));
 
@@ -169,7 +187,7 @@ export default function NuevoTurnoModal({
             </div>
             <div>
               <h3 className="font-bold text-base text-gray-900 dark:text-white">
-                {turnoEditar ? 'Editar Cita (sincroniza Google Calendar)' : 'Agendar Nueva Cita Vocal'}
+                {turnoEditar ? 'Editar Cita (sincroniza Google Calendar)' : turnoReprogramar ? 'Reprogramar: turno nuevo' : 'Agendar Nueva Cita Vocal'}
               </h3>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 Programá consultas presenciales o virtuales con Google Meet
@@ -331,6 +349,13 @@ export default function NuevoTurnoModal({
               className="w-full px-3 py-2 bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl text-xs text-gray-900 dark:text-white"
             />
           </div>
+
+          {(!turnoEditar || ['programado', 'confirmado', 'tentativo'].includes(turnoEditar.estado || 'programado')) && (
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-dashed border-amber-400 dark:border-amber-500/50 cursor-pointer">
+              <input type="checkbox" checked={tentativo} onChange={e => setTentativo(e.target.checked)} className="rounded text-amber-600 focus:ring-amber-500" />
+              <span className="text-[11px] text-gray-700 dark:text-gray-300"><strong>Tentativo</strong>: guarda el horario, falta confirmarlo con el paciente. No cuenta como sesión hasta confirmarlo.</span>
+            </label>
+          )}
 
           {/* Sincronización Google Calendar Check */}
           {user && (

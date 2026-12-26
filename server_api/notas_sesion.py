@@ -150,6 +150,9 @@ def validar_sesion(pid: str, fecha: str, hora: str, tipo: str, sb) -> tuple:
         raise ValueError("Revisá el año de la fecha.")
     for s in tratamiento_paciente(pid, sb)["sesiones"]:
         if dia_ar(s["fecha_hora"]) == fecha and s["condicion"] not in ("faltó", "canceló"):
+            if s["condicion"] == "tentativo":
+                raise ValueError(f"Ese día tiene un turno tentativo a las {a_ar(s['fecha_hora']):%H:%M}: "
+                                 "marcalo como realizado en la agenda.")
             raise ValueError(f"Ya tiene una sesión ese día, a las {a_ar(s['fecha_hora']):%H:%M}.")
     return cuando.isoformat(), TIPOS_SESION[tipo]
 

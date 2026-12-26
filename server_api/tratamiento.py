@@ -10,6 +10,7 @@ a partir de sus turnos:
   como evaluación (numero = 0, es_evaluacion = True) y no consume número.
 - Cada turno siguiente que no sea falta ni cancelación es la sesión siguiente
   (la primera después de la evaluación es la sesión 1 de 8).
+- Un turno tentativo (sin confirmar con el paciente) no cuenta hasta que se confirma.
 - Faltas (no_asistio) y cancelaciones no consumen número: quedan contadas
   aparte.
 - Si el paciente ya venía de antes (su primer turno registrado es un TTO),
@@ -29,7 +30,7 @@ from fechas import a_ar, ahora_ar, dia_ar
 
 PLAN_SESIONES = 8
 TIPOS_INICIO = ("evaluacion", "primera_vez")
-CONDICION = {"completado": "asistió", "no_asistio": "faltó", "cancelado": "canceló"}
+CONDICION = {"completado": "asistió", "no_asistio": "faltó", "cancelado": "canceló", "tentativo": "tentativo"}
 
 
 def es_canto(turno: dict, paciente: dict = None) -> bool:
@@ -83,7 +84,7 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         item = {"turno_id": t.get("id"), "fecha_hora": t["fecha_hora"], "tipo": t.get("tipo"),
                 "estado": estado, "numero": None, "ciclo": ciclo, "es_evaluacion": False,
                 "apto": (t.get("motivo") or "").startswith(MOTIVO_APTO)}
-        if estado in ("cancelado", "no_asistio"):
+        if estado in ("cancelado", "no_asistio", "tentativo"):
             item["condicion"] = CONDICION[estado]
         else:
             vuelve = [f for f in pendientes if dt.date().isoformat() >= f]

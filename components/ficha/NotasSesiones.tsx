@@ -22,7 +22,7 @@ const ORIGEN = {
   grabacion: { txt: 'Grabación', Icono: Mic, c: 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200' },
   agenda: { txt: 'Agenda', Icono: CalendarDays, c: 'bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300' },
 };
-const PUNTO: Record<string, string> = { 'asistió': 'bg-emerald-500', 'faltó': 'bg-red-500', 'canceló': 'bg-slate-400', 'sin confirmar': 'bg-amber-400', 'próxima': 'bg-white border-2 border-slate-400' };
+const PUNTO: Record<string, string> = { 'asistió': 'bg-emerald-500', 'faltó': 'bg-red-500', 'canceló': 'bg-slate-400', 'sin confirmar': 'bg-amber-400', tentativo: 'bg-white border-2 border-dashed border-amber-500', 'próxima': 'bg-white border-2 border-slate-400' };
 const POR_VEZ = 12;
 
 export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
@@ -153,7 +153,7 @@ export default function NotasSesiones({ pacienteId }: { pacienteId: string }) {
       ) : (
         <ol className="relative border-l-2 border-slate-200 dark:border-white/10 ml-2 space-y-4">
           {d.sesiones.slice(0, cuantas).map(s => {
-            const vacia = s.condicion === 'faltó' || s.condicion === 'canceló' || s.condicion === 'próxima';
+            const vacia = s.condicion === 'faltó' || s.condicion === 'canceló' || s.condicion === 'próxima' || s.condicion === 'tentativo';
             return (
               <li key={s.turno_id} className="pl-5 relative">
                 <span className={`absolute -left-[7px] top-1.5 w-3 h-3 rounded-full ${PUNTO[s.condicion] || 'bg-slate-400'}`} />

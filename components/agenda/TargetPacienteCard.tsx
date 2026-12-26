@@ -37,6 +37,7 @@ interface Props {
   onSelectPaciente: (pacienteId: string) => void;
   onActualizarEstado?: (turnoId: string, nuevoEstado: string) => void;
   onEliminarTurno?: (turnoId: string) => void;
+  onReprogramar?: (turno: any) => void;
   onEditarTurno?: (turno: TurnoData) => void;
   onZoom?: (turno: TurnoData) => void;
   onIngresarVideoconferencia?: (turno: TurnoData) => void;
@@ -48,6 +49,7 @@ export default function TargetPacienteCard({
   onSelectPaciente,
   onActualizarEstado,
   onEliminarTurno,
+  onReprogramar,
   onEditarTurno,
   onZoom,
   onIngresarVideoconferencia,
@@ -263,13 +265,31 @@ export default function TargetPacienteCard({
 
         {/* State select & delete */}
         <div className="flex items-center gap-2">
-          {onEditarTurno && (
+          {turno.estado === 'tentativo' && onActualizarEstado && (
+            <button
+              onClick={() => onActualizarEstado(turno.id, 'programado')}
+              className="text-[11px] font-bold text-amber-900 dark:text-amber-200 bg-amber-100 dark:bg-amber-500/20 border border-dashed border-amber-500 px-2 py-1 rounded-lg"
+              title="El paciente confirmó: deja de ser tentativo"
+            >
+              Tentativo · Confirmar
+            </button>
+          )}
+          {onReprogramar && ['cancelado', 'no_asistio'].includes(turno.estado) && (
+            <button
+              onClick={() => onReprogramar(turno)}
+              className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 px-2 py-1 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded-lg"
+              title="Darle un turno nuevo; este queda registrado como está"
+            >
+              Reprogramar
+            </button>
+          )}
+          {onEditarTurno && !['cancelado', 'no_asistio'].includes(turno.estado) && (
             <button
               onClick={() => onEditarTurno(turno)}
               className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 px-2 py-1 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded-lg transition-colors"
-              title="Editar cita (fecha, hora, modalidad) y sincronizar con Google"
+              title="Cambiar fecha, hora o modalidad, y sincronizar con Google"
             >
-              Editar
+              Editar / reprogramar
             </button>
           )}
           {onActualizarEstado && (
@@ -280,6 +300,7 @@ export default function TargetPacienteCard({
             >
               <option value="programado">Programado</option>
               <option value="confirmado">Confirmado</option>
+              <option value="tentativo">Tentativo</option>
               <option value="completado">Completado</option>
               <option value="cancelado">Cancelado</option>
               <option value="no_asistio">No Asistió</option>

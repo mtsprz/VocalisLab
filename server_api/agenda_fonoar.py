@@ -461,7 +461,7 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
 
     def para_mover(p, horas_mail=()) -> list:
         """Los que siguen pendientes, presenciales, y a una hora que el mail no trae para esa persona."""
-        return [x for x in turnos_del_dia(p) if (x.get("estado") or "programado") in ("programado", "confirmado")
+        return [x for x in turnos_del_dia(p) if (x.get("estado") or "programado") in ("programado", "confirmado", "tentativo")
                 and str(x.get("modalidad") or "").upper() != "VIRTUAL" and "Evolución" not in (x.get("notas") or "")
                 and _hora_ar(x) not in horas_mail]
 
@@ -571,6 +571,9 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
         if ya:
             item["accion_turno"] = "existente"
             resultado["turnos_existentes"] += 1
+            for x in turnos_del_dia(paciente):
+                if x.get("estado") == "tentativo" and _hora_ar(x) == t["hora"] and not simular:
+                    sb.table("turnos").update({"estado": "programado"}).eq("id", x["id"]).execute()  # Fonoar lo confirmó
         elif len(mover) == 1:
             # Ya tenía turno ese día a otra hora: se lo cambiaron, no es uno más.
             item.update(accion_turno="movido", antes=_hora_ar(mover[0]))
@@ -580,6 +583,7 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
             if not simular:
                 sb.table("turnos").update({
                     "fecha_hora": fecha_hora,
+                    **({"estado": "programado"} if mover[0].get("estado") == "tentativo" else {}),
                     "notas": f"{nota_movida(mover[0].get('notas'))} · Fonoar lo pasó de {item['antes']} a {t['hora']}",
                 }).eq("id", mover[0]["id"]).execute()
         else:
