@@ -66,7 +66,8 @@ export default function PanelPractica({ pacienteId, origenInicial }: { pacienteI
   const [origen, setOrigen] = useState(origenInicial || 'auto');
 
   const cargar = () => {
-    fetch(`${BACKEND_URL}/api/practicas?paciente_id=${pacienteId}`).then(r => r.json()).then(setLista).catch(() => {});
+    fetch(`${BACKEND_URL}/api/practicas?paciente_id=${pacienteId}`).then(r => r.json())
+      .then(j => { if (Array.isArray(j.practicas) && Array.isArray(j.sesiones)) setLista(j); }).catch(() => {});
   };
   useEffect(() => { setOrigen(origenInicial || 'auto'); }, [pacienteId, origenInicial]);
   useEffect(() => {

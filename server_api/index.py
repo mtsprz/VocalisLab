@@ -401,6 +401,10 @@ from voz_guia import router as voz_guia_router
 app.include_router(voz_guia_router)
 from tratamiento import router as tratamiento_router
 app.include_router(tratamiento_router)
+from estado_paciente import router as estado_paciente_router
+app.include_router(estado_paciente_router)
+from notas_sesion import router as notas_sesion_router
+app.include_router(notas_sesion_router)
 from protocolo import router as protocolo_router
 app.include_router(protocolo_router)
 from anagraf import router as anagraf_router

@@ -5,6 +5,7 @@ import LugarBadge from '../LugarBadge';
 import PanelPractica from '../practica/PanelPractica';
 import OrientacionClinica from './OrientacionClinica';
 import TratamientoCard from './TratamientoCard';
+import NotasSesiones from './NotasSesiones';
 import PedidoFirmadoCard from './PedidoFirmadoCard';
 import ExternalAnalysisUpload from '../ExternalAnalysisUpload';
 import { fechaCorta, fechaHora, edad as edadDe } from '../../utils/fechas';
@@ -115,6 +116,7 @@ export default function FichaIntegralModule({ pacienteId }: Props) {
       </div>
 
       {p.tipo_atencion !== 'canto' && <TratamientoCard pacienteId={pacienteId} />}
+      {p.tipo_atencion !== 'canto' && <NotasSesiones pacienteId={pacienteId} />}
       {p.tipo_atencion !== 'canto' && <PedidoFirmadoCard pacienteId={pacienteId} />}
       {p.tipo_atencion !== 'canto' && <ExternalAnalysisUpload pacienteId={pacienteId} />}
 
@@ -310,7 +312,7 @@ export default function FichaIntegralModule({ pacienteId }: Props) {
         ) : <p className="text-xs text-slate-500">Sin sesiones guardadas desde la sala virtual.</p>}
       </Tarjeta>
 
-      {(d.notas_turnos || []).length > 0 && (
+      {p.tipo_atencion === 'canto' && (d.notas_turnos || []).length > 0 && (
         <Tarjeta titulo="Notas de las sesiones">
           <ul className="text-xs space-y-1.5">
             {d.notas_turnos.map((t: any, i: number) => (

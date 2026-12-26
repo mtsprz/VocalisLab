@@ -40,11 +40,13 @@ def es_canto(turno: dict, paciente: dict = None) -> bool:
             or "planilla de alumnos de canto" in (turno.get("notas") or ""))
 
 
-def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: datetime = None) -> dict:
+def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: datetime = None, reinicios=None) -> dict:
     """Numera las sesiones clínicas de UN paciente.
 
     turnos: [{id, fecha_hora, tipo, estado, ...}] en cualquier orden.
     previas: sesiones que tuvo antes del primer turno registrado (None = no se sabe).
+    reinicios: fechas (AAAA-MM-DD) en que volvió para una reevaluación: el primer turno
+    desde ese día abre otra cuenta, aunque Fonoar no lo haya marcado EVAL.
     Devuelve {"sesiones": [...], "actual": {...resumen del último tratamiento}}.
     """
     ahora = ahora or ahora_ar()
@@ -53,6 +55,7 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
     numero = previas or 0
     conocido = previas is not None
     ciclo = 0
+    pendientes = sorted(reinicios or [])
     for t in orden:
         dt = a_ar(t["fecha_hora"])
         estado = t.get("estado") or "programado"
@@ -61,7 +64,9 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         if estado in ("cancelado", "no_asistio"):
             item["condicion"] = CONDICION[estado]
         else:
-            if t.get("tipo") in TIPOS_INICIO:
+            vuelve = [f for f in pendientes if dt.date().isoformat() >= f]
+            pendientes = [f for f in pendientes if f not in vuelve]
+            if t.get("tipo") in TIPOS_INICIO or vuelve:
                 ciclo += 1
                 numero, conocido = 0, True
                 item["es_evaluacion"] = True
@@ -150,7 +155,7 @@ def tratamiento_paciente(pid: str, sb=None, ahora: datetime = None) -> dict:
     clinicos = [t for t in turnos if not es_canto(t)]
     conf = datos_paciente(pid)
     plan = int(conf.get("plan") or PLAN_SESIONES)
-    res = numerar(clinicos, conf.get("previas"), plan, ahora)
+    res = numerar(clinicos, conf.get("previas"), plan, ahora, conf.get("reinicios"))
     res["previas"] = conf.get("previas")
     return res
 

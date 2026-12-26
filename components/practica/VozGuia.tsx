@@ -48,7 +48,10 @@ export default function VozGuia({ onCambio }: { onCambio?: (claves: string[]) =>
 
   const cargar = async () => {
     try {
-      const j = await (await fetch(`${BACKEND_URL}/api/voz-guia`)).json();
+      const r = await fetch(`${BACKEND_URL}/api/voz-guia`);
+      const j = await r.json();
+      // Una respuesta de error no trae las listas: sin este control se caía toda la página.
+      if (!r.ok || !Array.isArray(j.frases) || !Array.isArray(j.ejercicios)) throw new Error();
       setDatos(j);
       onCambio?.([...(j.frases || []), ...(j.ejercicios || [])].filter((f: any) => f.grabada).map((f: any) => f.clave));
     } catch { setError('No se pudo cargar la voz guía.'); }

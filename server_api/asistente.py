@@ -377,6 +377,13 @@ def h_resumen_paciente(paciente_id: str) -> dict:
             out["tratamiento"] = dict(tr["actual"], sesiones_previas_a_la_app=tr.get("previas"))
         except Exception:
             out["tratamiento"] = None
+        try:
+            from estado_paciente import DATOS, resumen_paciente
+            est = resumen_paciente(paciente_id, sb)
+            out["estado"] = {"estado": est["nombre_estado"], "motivo": est["motivo"], "desde": est["desde"]}
+            out["datos_que_faltan"] = [DATOS[c] for c in est["faltan"]]
+        except Exception:
+            traceback.print_exc()
     a = _uno("anamnesis", paciente_id, "fecha")
     out["anamnesis"] = {"fecha": a.get("fecha"), "motivo": a.get("motivo_consulta"),
                         "diagnostico_orl": a.get("diagnostico_orl"),
@@ -1752,6 +1759,8 @@ def texto_previa(turno: dict, minutos: int) -> str:
     lineas = eval_lineas + [f"⏰ En {minutos} min: {turno.get('paciente')} — {turno['cuando'][-5:]}, {turno.get('tipo')}"
               + (f", {turno['sesion']}" if turno.get("sesion") else "")
               + (f" ({turno['centro']})" if turno.get("centro") else "")]
+    if f.get("datos_que_faltan"):
+        lineas.append(f"📋 Pedile: {', '.join(f['datos_que_faltan'])} (me los podés dictar)")
     an = f.get("anamnesis") or {}
     if an.get("motivo") or an.get("diagnostico_orl"):
         lineas.append(f"• Motivo: {an.get('motivo') or '—'} · ORL: {an.get('diagnostico_orl') or '—'}")
@@ -2067,7 +2076,71 @@ def e_limpiar_bloqueados() -> dict:
     return {"texto": f"✅ Listo: archivé {len(falsos)} ficha(s) falsa(s) y dejé {len(nuevos)} horario(s) bloqueado(s)."}
 
 
+def _clinico(pid: str) -> dict:
+    p = (_sb().table("pacientes").select("*").eq("id", pid).execute().data or [{}])[0]
+    return p if p.get("id") and p.get("tipo_atencion") != "canto" else {}
+
+
+def p_estado_paciente(paciente_id: str, estado: str, motivo: str = "") -> dict:
+    from estado_paciente import ESTADOS as EP, resumen_paciente
+    if estado not in EP:
+        return {"error": f"estado debe ser uno de {list(EP)}."}
+    p = _clinico(paciente_id)
+    if not p:
+        return {"error": "Paciente inexistente o alumno de canto: buscalo con buscar_paciente."}
+    r = resumen_paciente(paciente_id, _sb())
+    texto = f"Pasar a {p.get('nombre_completo')} de «{r['nombre_estado']}» a «{EP[estado]}»"
+    if motivo:
+        texto += f" ({str(motivo).strip()[:200]})"
+    if estado == "reevaluacion" and r["estado"] != "reevaluacion":
+        texto += ". La cuenta de sesiones arranca de nuevo desde hoy"
+    return {"resumen": texto + "."}
+
+
+def e_estado_paciente(paciente_id: str, estado: str, motivo: str = "") -> dict:
+    from estado_paciente import fijar_estado
+    r = fijar_estado(paciente_id, estado, motivo, _sb())
+    return {"texto": f"✅ {_nombre_paciente(paciente_id)}: {r['nombre_estado']}."}
+
+
+def p_completar_datos(paciente_id: str, **datos) -> dict:
+    from estado_paciente import DATOS, limpiar_datos
+    p = _clinico(paciente_id)
+    if not p:
+        return {"error": "Paciente inexistente o alumno de canto: buscalo con buscar_paciente."}
+    try:
+        limpios = limpiar_datos(datos)
+    except ValueError as e:
+        return {"error": str(e)}
+    if not limpios:
+        return {"error": f"No hay ningún dato para guardar. Campos: {list(DATOS)}."}
+    lineas = []
+    for c, v in limpios.items():
+        antes = str(p.get(c) or "").strip()
+        ver = "/".join(reversed(v.split("-"))) if c == "fecha_nacimiento" else v
+        lineas.append(f"• {DATOS[c]}: {ver}"
+                      + (f" (⚠️ reemplaza «{antes}»)" if antes and antes != v and not antes.startswith("SD-") else ""))
+    return {"resumen": f"Guardar en la ficha de {p.get('nombre_completo')}:\n" + "\n".join(lineas)}
+
+
+def e_completar_datos(paciente_id: str, **datos) -> dict:
+    from estado_paciente import DATOS, guardar_datos
+    r = guardar_datos(paciente_id, datos, sb=_sb())
+    faltan = [DATOS[c] for c in r["faltan"]]
+    return {"texto": f"✅ Guardado en la ficha de {_nombre_paciente(paciente_id)}."
+                     + (f" Todavía falta: {', '.join(faltan)}." if faltan else " No falta ningún dato.")}
+
+
 ACCIONES.update({
+    "estado_paciente": (p_estado_paciente, e_estado_paciente,
+                        "Cambia el estado de un paciente clínico. args: {paciente_id, estado: 'evaluacion'|"
+                        "'tratamiento'|'reevaluacion' (volvió después de un alta: lo mandó el otorrino, lo operaron, "
+                        "retoma)|'apto' (apto fonoaudiológico, una sola sesión)|'alta', motivo?: en sus palabras}"),
+    "completar_datos": (p_completar_datos, e_completar_datos,
+                        "Completa datos personales del paciente que Matías DICTÓ. args: {paciente_id, dni?, "
+                        "fecha_nacimiento?: día/mes/año, telefono?, email?, obra_social?, ocupacion?}. Solo lo que "
+                        "dijo; si un número o un email no quedó claro, preguntale. Lo que falta está en "
+                        "resumen_paciente ('datos_que_faltan')."),
     "corregir_paciente_turno": (p_corregir_paciente, e_corregir_paciente,
                                 "El turno está a nombre de otro o de alguien mal cargado («el Javier de las 14 es "
                                 "Ferreyra Javier»): lo pasa al paciente correcto y, si hace falta, cambia el horario. "
@@ -2120,7 +2193,7 @@ def _sistema() -> str:
         "hablando) y preguntá solo lo que de verdad falta, todo en una sola pregunta.\n"
         "- Para ofrecer horarios o ver si hay lugar usá huecos_libres. Si Matías cuenta cómo le fue en una "
         "sesión (o dicta la evolución), usá registrar_evolucion con el texto ordenado.\n"
-        "- Lo que no está en la lista (borrar pacientes, editar fichas, cuadernillos, informes) se hace "
+        "- Lo que no está en la lista (borrar pacientes, cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
         "- Si hay varios pacientes o turnos posibles, preguntá cuál, por nombre y horario.\n"
         "- NUNCA le pidas ni le muestres a Matías un ID: no los ve en ningún lado. El turno_id sale de agenda y "
@@ -2412,6 +2485,7 @@ AYUDA = (
     "• Voz: reenviame el audio de un paciente (una /a/ sostenida) y te devuelvo F0, jitter, shimmer, "
     "HNR, CPPS y AVQI, guardado en su ficha.\n"
     "• Pacientes nuevos: «cargá a Ana Gómez, IOMA, docente, viene por Fonoar».\n"
+    "• Datos que faltan: «el teléfono de Ana es 221…, nació el 14/3/1985». Estado: «Ana pasa a reevaluación, la operaron».\n"
     "• Acciones (con confirmación): agendar, reprogramar, cancelar o marcar turnos realizados, "
     "anotar en un turno, mandar la autoevaluación, abrir una sala virtual. Varias juntas en un mensaje.\n"
     "• Agenda: «¿qué huecos tengo el jueves?», «bloqueá del 2 al 9 de enero, vacaciones», "

@@ -4,6 +4,7 @@ import { useClinical } from './ClinicalContext';
 import { CENTROS, LUGARES, Lugar, lugarPaciente, estiloLugar } from './centros';
 import LugarBadge, { IconoLugar } from './LugarBadge';
 import ArchivosPaciente from './ArchivosPaciente';
+import { CambiarEstado, ChipEstado, ESTADOS, Estado, Fechas, ResumenEstado, Sesiones } from './estadoPaciente';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
@@ -74,11 +75,26 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
   const [filtroTipo, setFiltroTipo] = useState<'todos' | 'voz' | 'canto'>('voz');
   // Filtro por lugar de atención (solo pacientes de voz).
   const [filtroLugar, setFiltroLugar] = useState<Lugar | 'todos'>('todos');
+  // Estado, fechas y sesiones de cada paciente de voz (server_api/estado_paciente.py).
+  const [estados, setEstados] = useState<Record<string, ResumenEstado>>({});
+  const [errorEstados, setErrorEstados] = useState(false);
+  const [filtroEstado, setFiltroEstado] = useState<Estado | 'todos'>('todos');
+  const [cambiando, setCambiando] = useState<Paciente | null>(null);
   const [errorForm, setErrorForm] = useState('');
   const [guardando, setGuardando] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { loadPacientes(); }, [buscar]);
+
+  const cargarEstados = async () => {
+    try {
+      const r = await fetch(`${BACKEND_URL}/api/pacientes-estado`);
+      if (!r.ok) throw new Error();
+      setEstados((await r.json()).pacientes || {});
+      setErrorEstados(false);
+    } catch { setErrorEstados(true); }
+  };
+  useEffect(() => { cargarEstados(); }, []);
 
   const loadPacientes = async () => {
     setLoading(true);
@@ -119,6 +135,7 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
       setEditId(null);
       setForm(EMPTY_FORM);
       loadPacientes();
+      cargarEstados();
     } catch (e: any) {
       setErrorForm(e?.message || 'No se pudo guardar el paciente.');
     }
@@ -158,12 +175,14 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
 
   const visibles = pacientes
     .filter(p => filtroTipo === 'todos' || (filtroTipo === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto'))
-    .filter(p => filtroTipo !== 'voz' || filtroLugar === 'todos' || lugarPaciente(p) === filtroLugar);
+    .filter(p => filtroTipo !== 'voz' || filtroLugar === 'todos' || lugarPaciente(p) === filtroLugar)
+    .filter(p => filtroTipo !== 'voz' || filtroEstado === 'todos' || estados[p.id]?.estado === filtroEstado);
+  const columnas = filtroTipo === 'canto' ? 6 : 7;
 
   const set = (field: string) => (v: string) => setForm(prev => ({ ...prev, [field]: v }));
 
   return (
-    <div className="max-w-5xl mx-auto w-full space-y-4">
+    <div className="max-w-6xl mx-auto w-full space-y-4">
       {/* Pacientes de voz / alumnos de canto */}
       {/* Solo pacientes clínicos: los alumnos de canto tienen su sección aparte. */}
       <div className="flex flex-wrap items-center gap-2">
@@ -206,6 +225,26 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
           </div>
         );
       })()}
+
+      {/* Filtro por estado */}
+      {filtroTipo === 'voz' && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(['todos', ...Object.keys(ESTADOS)] as (Estado | 'todos')[]).map(k => {
+            const n = pacientes.filter(p => p.tipo_atencion !== 'canto' && (k === 'todos' || estados[p.id]?.estado === k)).length;
+            const activo = filtroEstado === k;
+            return (
+              <button key={k} onClick={() => setFiltroEstado(k)} aria-pressed={activo}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${k === 'todos'
+                  ? (activo ? 'bg-slate-800 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900' : 'bg-white dark:bg-white/5 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10')
+                  : activo ? ESTADOS[k].activo : ESTADOS[k].chip}`}>
+                {k !== 'todos' && <span className={`w-2 h-2 rounded-full ${ESTADOS[k].punto} ring-1 ring-white/60`} />}
+                {k === 'todos' ? 'Todos los estados' : ESTADOS[k].nombre} <span className="opacity-70">({n})</span>
+              </button>
+            );
+          })}
+          {errorEstados && <button onClick={cargarEstados} className="text-xs font-semibold text-red-600 dark:text-red-400 underline">No se pudieron cargar los estados. Reintentar</button>}
+        </div>
+      )}
 
       {/* Header Search & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -331,18 +370,25 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
             <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Nombre Completo</th>
-                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">DNI</th>
-                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Sexo</th>
-                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Teléfono</th>
+                {filtroTipo !== 'canto' && <>
+                  <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Estado</th>
+                  <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Sesiones</th>
+                  <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Fechas</th>
+                </>}
+                {filtroTipo === 'canto' && <>
+                  <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">DNI</th>
+                  <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Sexo</th>
+                </>}
+                <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Contacto</th>
                 <th className="px-4 py-3.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Lugar / O. social</th>
                 <th className="px-4 py-3.5 text-right text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
               {loading ? (
-                <tr><td colSpan={6} className="text-center py-10 text-slate-400 font-medium">Cargando nómina de pacientes...</td></tr>
+                <tr><td colSpan={columnas} className="text-center py-10 text-slate-400 font-medium">Cargando nómina de pacientes...</td></tr>
               ) : visibles.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-10 text-slate-400 font-medium">No se encontraron pacientes registrados</td></tr>
+                <tr><td colSpan={columnas} className="text-center py-10 text-slate-400 font-medium">No se encontraron pacientes registrados</td></tr>
               ) : visibles.map(p => (
                 <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.03] transition-colors">
                   <td className="px-4 py-3.5" style={{ boxShadow: `inset 4px 0 0 ${estiloLugar(lugarPaciente(p)).color}` }}>
@@ -372,9 +418,9 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                     >
                       {p.nombre_completo}
                     </button>
-                    {(!p.dni || String(p.dni).startsWith('SD-') || !p.fecha_nacimiento || !p.telefono) && (
-                      <button onClick={() => handleEdit(p)} title="Completar DNI, fecha de nacimiento o teléfono"
-                        className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 hover:underline">
+                    {(estados[p.id] ? estados[p.id].faltan.length > 0 : (!p.dni || String(p.dni).startsWith('SD-') || !p.fecha_nacimiento || !p.telefono)) && (
+                      <button onClick={() => handleEdit(p)} title="Completar los datos de la ficha"
+                        className="text-left text-[10px] font-semibold text-amber-700 dark:text-amber-300 hover:underline">
                         Faltan datos: completar
                       </button>
                     )}
@@ -387,14 +433,30 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                     </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.dni && !p.dni.startsWith('SD-') ? p.dni : '—'}</td>
-                  <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.sexo}</td>
-                  <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.telefono || '—'}</td>
+                  {filtroTipo !== 'canto' && (() => {
+                    const r = estados[p.id];
+                    return <>
+                      <td className="px-4 py-3.5">{r ? <>
+                        <ChipEstado r={r} onClick={() => setCambiando(p)} />
+                        {r.motivo && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400 max-w-[12rem]">{r.motivo}</span>}
+                      </> : '—'}</td>
+                      <td className="px-4 py-3.5">{r ? <Sesiones r={r} /> : '—'}</td>
+                      <td className="px-4 py-3.5">{r ? <Fechas r={r} /> : '—'}</td>
+                    </>;
+                  })()}
+                  {filtroTipo === 'canto' && <>
+                    <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.dni && !p.dni.startsWith('SD-') ? p.dni : '—'}</td>
+                    <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">{p.sexo}</td>
+                  </>}
+                  <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                    {p.telefono || '—'}
+                    {filtroTipo !== 'canto' && p.dni && !p.dni.startsWith('SD-') && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">DNI {p.dni}</span>}
+                  </td>
                   <td className="px-4 py-3.5 font-medium text-slate-700 dark:text-slate-300">
                     <LugarBadge lugar={lugarPaciente(p)} corto />
                     {p.obra_social && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400">{p.obra_social}</span>}
                   </td>
-                  <td className="px-4 py-3.5 text-right space-x-1">
+                  <td className="px-4 py-3.5 text-right space-x-1 whitespace-nowrap">
                     {p.telefono && (
                       <>
                         <a
@@ -451,6 +513,10 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
           </table>
         </div>
       </div>
+      {cambiando && estados[cambiando.id] && (
+        <CambiarEstado r={estados[cambiando.id]} nombre={cambiando.nombre_completo} onCerrar={() => setCambiando(null)}
+          onListo={nuevo => { setEstados(e => ({ ...e, [nuevo.paciente_id]: nuevo })); setCambiando(null); }} />
+      )}
       {archivosDe && <ArchivosPaciente paciente={archivosDe} onClose={() => setArchivosDe(null)} />}
     </div>
   );

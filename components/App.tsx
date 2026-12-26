@@ -27,6 +27,7 @@ import SesionesVozModule from './SesionesVozModule';
 import GrabadorEmergencia from './GrabadorEmergencia';
 import PracticaModule from './practica/PracticaModule';
 import CantoModule from './canto/CantoModule';
+import AvisoPacienteAhora from './AvisoPacienteAhora';
 import { cantidadDeBorradores, borrarTodosLosBorradores } from '../utils/borradorAnamnesis';
 
 type ActiveModule = 'dashboard' | 'agenda' | 'pacientes' | 'ficha' | 'sala' | 'anamnesis' | 'escalas' | 'analisis' | 'informes' | 'redactar' | 'recomendacion' | 'pitch' | 'cuadernillo' | 'videoconferencia' | 'imagenes' | 'sesiones' | 'grabador' | 'practica' | 'canto';
@@ -299,6 +300,10 @@ function AppInner() {
           {renderModule()}
         </div>
       </main>
+      <AvisoPacienteAhora
+        onFicha={(pid) => { setSelectedPacienteId(pid); clinical.cargarPaciente(pid).catch(() => {}); setActiveModule('ficha'); }}
+        onGrabar={(pid) => { setSelectedPacienteId(pid); clinical.cargarPaciente(pid).catch(() => {}); setActiveModule('grabador'); }}
+      />
     </div>
   );
 }
