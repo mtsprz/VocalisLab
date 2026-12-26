@@ -228,7 +228,14 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                 sb.table("turnos").update(cambios).eq("id", t["id"]).execute()
             except Exception as e:
                 res["avisos"].append(f"No se pudo actualizar la clase {t['id']}: {str(e)[:80]}")
+    from borrar_errores import _lista, es_olvidado
+    try:
+        olvidados = _lista()
+    except Exception:
+        olvidados = []
     for a in datos.get("alumnos") or []:
+        if olvidados and es_olvidado(a["nombre"], olvidados):
+            continue  # lo borró como «no es un paciente»
         k = clave_nombre(a["nombre"])
         cand = ([por_dni[a["dni"]]] if a.get("dni") and a["dni"] in por_dni else
                 por_nombre.get(k) or [p for kk, ps in por_nombre.items() for p in ps

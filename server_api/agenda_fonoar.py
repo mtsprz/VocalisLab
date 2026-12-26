@@ -37,6 +37,8 @@ from html.parser import HTMLParser
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from tratamiento import MOTIVO_APTO
+
 router = APIRouter()
 
 # Centros de atención. cuadernillo_propio = el centro entrega su propio
@@ -61,6 +63,8 @@ TIPO_TEXTO = {"terapia": "Tratamiento", "evaluacion": "Evaluación",
 # «CANTO» en cualquier lugar = alumno de canto («CANTO JUAN BERTOTTI», «BERTOTTI JUAN
 # (CANTO)»). «DEL CANTO» es un apellido.
 _CANTO = re.compile(r"[(\[]?\b(?<!\bdel )(?:(?:clases?|alumn[oa]s?)\s+)?(?:de\s+)?(?<!\bdel )canto\b[)\]]?", re.IGNORECASE)
+# «APTO», «APTO FONO», «APTO FONOAUDIOLOGICO», «APTITUD VOCAL»: una sola sesión, no es tratamiento.
+_APTO = re.compile(r"[(\[]?\b(?:aptos?|aptitud)\b(?:\s+(?:fono\w*|vocal|laboral|docente))?[.)\]]*", re.IGNORECASE)
 OBRAS_CONOCIDAS = {
     "IOMA", "PAMI", "OSDE", "GALENO", "MEDIFE", "OSECAC", "IOSFA", "SWISS",
     "SANCOR", "OMINT", "UNION PERSONAL", "OSPE", "OSPRERA", "OSPACA", "OBSBA",
@@ -156,12 +160,17 @@ def interpretar_paciente(campo: str) -> dict:
     if _CANTO.search(texto):
         motivo = "Clase de canto"
         texto = re.sub(r"\s+", " ", _CANTO.sub(" ", texto)).strip(_FLECHAS + ":,.")
+    apto = not motivo and bool(_APTO.search(texto))
+    if apto:
+        texto = re.sub(r"\s+", " ", _APTO.sub(" ", texto)).strip(_FLECHAS)
     palabras = _palabras(texto)
     tipo = ""
     while palabras and palabras[-1].upper().strip(".") in CODIGOS_TIPO:
         tipo = tipo or CODIGOS_TIPO[palabras.pop().upper().strip(".")]
     while palabras and palabras[0].upper().strip(".") in CODIGOS_TIPO:
         tipo = tipo or CODIGOS_TIPO[palabras.pop(0).upper().strip(".")]
+    if apto:
+        tipo, motivo = "evaluacion", MOTIVO_APTO
     tipo_claro = bool(tipo)
     tipo = tipo or "control"
     if not motivo:
@@ -314,6 +323,9 @@ def parsear_agenda(contenido: str, asunto: str = "") -> dict:
         if not datos["nombre"]:
             avisos.append(f"{hora}: no se pudo leer el nombre en «{campo}».")
             continue
+        if _APTO.search(" ".join([seccion, *celdas[2:]])) and datos["motivo"] != "Clase de canto":
+            datos.update(tipo="evaluacion", motivo=MOTIVO_APTO, tipo_claro=True)  # aclarado en otra columna
+            celdas = celdas[:2] + [_APTO.sub(" ", c).strip() for c in celdas[2:]]
         tel = re.sub(r"[^\d+]", "", celdas[3]) if len(celdas) > 3 else ""
         turnos.append({
             "hora": hora, **datos,
@@ -472,7 +484,16 @@ def importar_agenda(agenda: dict, centro: str = CENTRO_FONOAR, simular: bool = F
                  "turnos_nuevos": 0, "turnos_existentes": 0, "turnos_movidos": 0, "detalle": [],
                  "bloqueados": list(agenda.get("bloqueados") or []), "sin_identificar": [],
                  "avisos": list(agenda.get("avisos") or [])}
+    from borrar_errores import _lista, es_olvidado
+    try:
+        olvidados = _lista()
+    except Exception:
+        olvidados = []
     for t in agenda.get("turnos") or []:
+        if olvidados and es_olvidado(t["nombre"], olvidados):
+            resultado["avisos"].append(f"{t['hora']} «{t['nombre']}»: lo borraste como «no es un paciente», no lo "
+                                       "cargué. Si ahora sí lo es, cargalo desde la app o pedímelo.")
+            continue
         item = {"hora": t["hora"], "paciente": t["nombre"], "tipo": t["tipo"], "motivo": t.get("motivo", ""),
                 "obra_social": t.get("obra_social", ""), "telefono": t.get("telefono", "")}
         fecha_hora = f"{fecha}T{t['hora']}:00-03:00"

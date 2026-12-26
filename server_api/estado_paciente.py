@@ -79,6 +79,9 @@ def _pasadas(sesiones: list) -> list:
 
 def estado_automatico(tr: dict, previas=None) -> str:
     a = tr["actual"]
+    vigentes = [s for s in tr["sesiones"] if s["condicion"] not in ("faltó", "canceló")]
+    if vigentes and vigentes[-1].get("apto"):
+        return "apto"  # Fonoar lo aclaró en la agenda
     ciclo = tr["sesiones"][-1]["ciclo"] if tr["sesiones"] else 0
     hechas = _pasadas([s for s in tr["sesiones"] if s["ciclo"] == ciclo])
     if a["empezo_con_evaluacion"]:
@@ -87,6 +90,10 @@ def estado_automatico(tr: dict, previas=None) -> str:
         return "reevaluacion" if ciclo >= 2 else "evaluacion"
     # Sin evaluación registrada: la primera visita cuenta como evaluación.
     return "tratamiento" if previas or len(hechas) > 1 else "evaluacion"
+
+
+def _ultimo_ciclo(sesiones: list) -> int:
+    return sesiones[-1]["ciclo"] if sesiones else 0
 
 
 def resumen(p: dict, tr: dict, conf: dict) -> dict:
@@ -107,8 +114,11 @@ def resumen(p: dict, tr: dict, conf: dict) -> dict:
         "desde": conf.get("estado_desde") or "" if conf.get("estado") else "",
         "cargado": p.get("created_at"),
         "primera_visita": pasadas[0]["fecha_hora"] if pasadas else None,
-        "evaluacion": next((s["fecha_hora"] for s in ses if s["es_evaluacion"]), None),
+        "evaluacion": next((s["fecha_hora"] for s in ses if s["es_evaluacion"] and s["ciclo"] < _ultimo_ciclo(ses)),
+                           a["evaluacion_fecha"]),
         "ultima_evaluacion": a["evaluacion_fecha"],
+        "inicio_tratamiento": a["inicio_tratamiento_fecha"],
+        "corregido": [c for c in ("fecha_evaluacion", "fecha_inicio", "cuenta") if conf.get(c)],
         "sesiones": {**cuenta, "sin_confirmar": a["sin_confirmar"], "faltas": a["faltas"],
                      "canceladas": a["canceladas"]},
         "proxima": next((s["fecha_hora"] for s in ses if s["condicion"] == "próxima"), None),
@@ -130,24 +140,97 @@ def resumen_paciente(pid: str, sb=None) -> dict:
     return resumen(_paciente(pid, sb), tratamiento_paciente(pid, sb), datos_paciente(pid))
 
 
-def fijar_estado(pid: str, estado: str, motivo: str = "", sb=None) -> dict:
-    """estado "" = volver a automático."""
-    sb = sb or _sb()
+def _cambios_estado(conf: dict, previo: str, estado: str, motivo: str = "", desde: str = "") -> dict:
+    """estado "" = volver a automático. desde: día del cambio (por defecto, hoy)."""
     if estado and estado not in ESTADOS:
         raise ValueError(f"Estado inválido: usá {', '.join(ESTADOS)}.")
-    previo = resumen_paciente(pid, sb)["estado"]
-    conf, hoy = datos_paciente(pid), ahora_ar().date().isoformat()
+    hoy = ahora_ar().date().isoformat()
+    desde = desde or (conf.get("estado_desde") if estado and estado == conf.get("estado") else "") or hoy
     motivo = re.sub(r"\s+", " ", str(motivo or "")).strip()[:200]
-    cambios = {"estado": estado, "estado_motivo": motivo, "estado_desde": hoy,
+    cambios = {"estado": estado, "estado_motivo": motivo, "estado_desde": desde,
                "estado_historial": ((conf.get("estado_historial") or [])
                                     + [{"fecha": hoy, "estado": estado or "automatico", "motivo": motivo}])[-30:]}
     reinicios = list(conf.get("reinicios") or [])
-    if estado == "reevaluacion" and previo != "reevaluacion" and hoy not in reinicios:
-        reinicios.append(hoy)  # empieza otra cuenta de sesiones
+    if estado == "reevaluacion" and conf.get("estado") == "reevaluacion" and conf.get("estado_desde") != desde:
+        reinicios = [f for f in reinicios if f != conf.get("estado_desde")] + [desde]  # corrigió el día en que volvió
+    elif estado == "reevaluacion" and previo != "reevaluacion" and desde not in reinicios:
+        reinicios.append(desde)  # empieza otra cuenta de sesiones
     elif estado != "reevaluacion" and previo == "reevaluacion" and hoy in reinicios and conf.get("estado_desde") == hoy:
         reinicios.remove(hoy)  # se había marcado hoy por error
     cambios["reinicios"] = reinicios
+    return cambios
+
+
+def fijar_estado(pid: str, estado: str, motivo: str = "", sb=None) -> dict:
+    return editar_seguimiento(pid, {"estado": estado, "motivo": motivo}, sb)
+
+
+def _dia(valor, que: str) -> str:
+    v = str(valor or "").strip()
+    if not v:
+        return ""
+    try:
+        f = date.fromisoformat(v[:10])
+    except ValueError:
+        raise ValueError(f"{que}: la fecha «{v}» no es válida.")
+    if not date(2000, 1, 1) <= f <= ahora_ar().date():
+        raise ValueError(f"{que}: tiene que ser una fecha de hoy o anterior.")
+    return f.isoformat()
+
+
+def _entero(valor, que: str, desde: int, hasta: int) -> int:
+    try:
+        n = int(str(valor).strip())
+    except ValueError:
+        raise ValueError(f"{que}: tiene que ser un número.")
+    if not desde <= n <= hasta:
+        raise ValueError(f"{que}: tiene que estar entre {desde} y {hasta}.")
+    return n
+
+
+def _tratamiento_con(pid: str, conf: dict, sb) -> dict:
+    return numerar(_turnos_de(sb, [pid]).get(pid, []), conf.get("previas"), int(conf.get("plan") or PLAN_SESIONES),
+                   reinicios=conf.get("reinicios"), conf=conf)
+
+
+def calcular_edicion(pid: str, datos: dict, sb=None) -> tuple:
+    """(cambios a guardar, cómo queda). Solo toca lo que viene; "" vuelve a lo automático. No guarda."""
+    sb = sb or _sb()
+    p, conf = _paciente(pid, sb), datos_paciente(pid)
+    cambios = {}
+    if "estado" in datos:
+        previo = resumen(p, _tratamiento_con(pid, conf, sb), conf)["estado"]
+        cambios.update(_cambios_estado(conf, previo, str(datos["estado"] or ""), datos.get("motivo") or "",
+                                       _dia(datos.get("desde"), "Desde")))
+    if "fecha_evaluacion" in datos:
+        cambios["fecha_evaluacion"] = _dia(datos["fecha_evaluacion"], "Evaluación")
+    if "fecha_inicio" in datos:
+        cambios["fecha_inicio"] = _dia(datos["fecha_inicio"], "Inicio del tratamiento")
+    if datos.get("plan") not in (None, ""):
+        cambios["plan"] = _entero(datos["plan"], "Total de sesiones", 1, 60)
+    if "hechas" in datos:
+        cambios["cuenta"] = {} if datos["hechas"] in (None, "") else {
+            "hechas": _entero(datos["hechas"], "Sesiones hechas", 0, 200), "al": ahora_ar().isoformat()}
+    if not cambios:
+        raise ValueError("No hay ningún cambio para guardar.")
+    nueva = {**conf, **cambios}
+    queda = resumen(p, _tratamiento_con(pid, nueva, sb), nueva)
+    # Si otra evaluación posterior abrió otro tratamiento, la corrección no tendría efecto: avisarlo.
+    if cambios.get("fecha_evaluacion") and dia_ar(queda["ultima_evaluacion"]) != cambios["fecha_evaluacion"]:
+        raise ValueError("Después de esa fecha hay otra evaluación, que abrió el tratamiento actual.")
+    if nueva.get("fecha_inicio") and dia_ar(queda["inicio_tratamiento"] or "") != nueva["fecha_inicio"] \
+            and ({"fecha_inicio", "fecha_evaluacion"} & set(cambios)):
+        raise ValueError("El inicio del tratamiento no puede ser anterior a la evaluación.")
+    return cambios, queda
+
+
+def editar_seguimiento(pid: str, datos: dict, sb=None) -> dict:
+    sb = sb or _sb()
+    cambios, _ = calcular_edicion(pid, datos, sb)
     guardar_datos_paciente(pid, **cambios)
+    guardado = datos_paciente(pid)  # se relee de la base
+    if any(guardado.get(k) != v for k, v in cambios.items()):
+        raise HTTPException(status_code=503, detail="No se pudo guardar. Probá de nuevo.")
     return resumen_paciente(pid, sb)
 
 
@@ -183,7 +266,7 @@ async def listar_estados():
     for p in pacientes:
         c = conf.get(p["id"]) or {}
         tr = numerar(por.get(p["id"], []), c.get("previas"), int(c.get("plan") or PLAN_SESIONES),
-                     reinicios=c.get("reinicios"))
+                     reinicios=c.get("reinicios"), conf=c)
         out[p["id"]] = resumen(p, tr, c)
     return {"pacientes": out, "estados": ESTADOS}
 
@@ -193,6 +276,16 @@ async def cambiar_estado(pid: str, request: Request):
     body = await request.json() or {}
     try:
         return fijar_estado(pid, str(body.get("estado") or ""), body.get("motivo") or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.put("/api/pacientes/{pid}/seguimiento")
+async def corregir_seguimiento(pid: str, request: Request):
+    """{estado?, motivo?, desde?, fecha_evaluacion?, fecha_inicio?, hechas?, plan?}: solo lo que cambia;
+    "" vuelve a lo automático."""
+    try:
+        return editar_seguimiento(pid, await request.json() or {})
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

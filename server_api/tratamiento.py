@@ -23,9 +23,9 @@ Las clases de canto NO son sesiones clínicas: se excluyen siempre.
 (clave "tratamientos": {paciente_id: {"previas": n, "plan": 8}}), así no hace
 falta migrar la base.
 """
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
-from fechas import a_ar, ahora_ar
+from fechas import a_ar, ahora_ar, dia_ar
 
 PLAN_SESIONES = 8
 TIPOS_INICIO = ("evaluacion", "primera_vez")
@@ -40,16 +40,34 @@ def es_canto(turno: dict, paciente: dict = None) -> bool:
             or "planilla de alumnos de canto" in (turno.get("notas") or ""))
 
 
-def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: datetime = None, reinicios=None) -> dict:
+MOTIVO_APTO = "Apto fonoaudiológico"
+VENTANA_EVAL = 90  # días en que otro EVAL se toma como error de carga si Matías ya fijó la fecha
+
+
+def _mediodia(fecha: str) -> str:
+    return f"{fecha}T12:00:00-03:00"
+
+
+def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: datetime = None, reinicios=None,
+            conf: dict = None) -> dict:
     """Numera las sesiones clínicas de UN paciente.
 
     turnos: [{id, fecha_hora, tipo, estado, ...}] en cualquier orden.
     previas: sesiones que tuvo antes del primer turno registrado (None = no se sabe).
     reinicios: fechas (AAAA-MM-DD) en que volvió para una reevaluación: el primer turno
     desde ese día abre otra cuenta, aunque Fonoar no lo haya marcado EVAL.
+    conf: correcciones a mano de Matías, que mandan sobre lo que dice la agenda:
+      fecha_evaluacion (AAAA-MM-DD): cuándo fue la evaluación del tratamiento en curso;
+      fecha_inicio (AAAA-MM-DD): cuándo empezó el tratamiento;
+      cuenta {"hechas": n, "al": ISO}: «hasta ese momento lleva n sesiones»; sigue sumando sola.
     Devuelve {"sesiones": [...], "actual": {...resumen del último tratamiento}}.
     """
     ahora = ahora or ahora_ar()
+    conf = conf or {}
+    f_eval, cuenta = conf.get("fecha_evaluacion") or "", conf.get("cuenta") or {}
+    ventana = [(date.fromisoformat(f_eval) + timedelta(days=d)).isoformat()
+               for d in (-VENTANA_EVAL, VENTANA_EVAL)] if f_eval else []
+    eval_ubicada = False
     orden = sorted((t for t in turnos if a_ar(t.get("fecha_hora"))), key=lambda t: a_ar(t["fecha_hora"]))
     sesiones = []
     numero = previas or 0
@@ -60,13 +78,20 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         dt = a_ar(t["fecha_hora"])
         estado = t.get("estado") or "programado"
         item = {"turno_id": t.get("id"), "fecha_hora": t["fecha_hora"], "tipo": t.get("tipo"),
-                "estado": estado, "numero": None, "ciclo": ciclo, "es_evaluacion": False}
+                "estado": estado, "numero": None, "ciclo": ciclo, "es_evaluacion": False,
+                "apto": (t.get("motivo") or "").startswith(MOTIVO_APTO)}
         if estado in ("cancelado", "no_asistio"):
             item["condicion"] = CONDICION[estado]
         else:
             vuelve = [f for f in pendientes if dt.date().isoformat() >= f]
             pendientes = [f for f in pendientes if f not in vuelve]
-            if t.get("tipo") in TIPOS_INICIO or vuelve:
+            dia = dt.date().isoformat()
+            abre = t.get("tipo") in TIPOS_INICIO
+            if f_eval and dia == f_eval:
+                abre, eval_ubicada = not eval_ubicada, True
+            elif f_eval and ventana[0] <= dia <= ventana[1]:
+                abre = False  # la evaluación fue la que fijó Matías: esto es una sesión
+            if abre or vuelve:
                 ciclo += 1
                 numero, conocido = 0, True
                 item["es_evaluacion"] = True
@@ -82,19 +107,27 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
                 item["condicion"] = "próxima"
         item["conocido"] = conocido
         sesiones.append(item)
+    contada = None  # ciclo al que se aplica la cuenta corregida
+    if cuenta:
+        antes = [s for s in sesiones if s["numero"] is not None and a_ar(s["fecha_hora"]) <= a_ar(cuenta["al"])]
+        contada = antes[-1]["ciclo"] if antes else 0
+        corre = int(cuenta["hechas"]) - (antes[-1]["numero"] if antes else previas or 0)
+        for s in sesiones:
+            if s["ciclo"] == contada and s["numero"] is not None and not s["es_evaluacion"]:
+                s["numero"], s["conocido"] = max(0, s["numero"] + corre), True
     # Resumen del tratamiento en curso (desde la última evaluación).
     del_ciclo = [s for s in sesiones if s["ciclo"] == ciclo]
     numeradas = [s for s in del_ciclo if s["numero"]]
     hechas = [s for s in numeradas if a_ar(s["fecha_hora"]) < ahora]
     actual = {
         "plan": plan,
-        "conocido": bool(numeradas and numeradas[-1]["conocido"]) or (not numeradas and conocido),
+        "conocido": bool(numeradas and numeradas[-1]["conocido"]) or (not numeradas and conocido) or contada == ciclo,
         "asistidas": sum(1 for s in del_ciclo if s["condicion"] == "asistió"),
         "faltas": sum(1 for s in del_ciclo if s["condicion"] == "faltó"),
         "canceladas": sum(1 for s in del_ciclo if s["condicion"] == "canceló"),
         "sin_confirmar": sum(1 for s in del_ciclo if s["condicion"] == "sin confirmar"),
         "proximas": sum(1 for s in del_ciclo if s["condicion"] == "próxima"),
-        "ultima_numero": hechas[-1]["numero"] if hechas else 0,
+        "ultima_numero": hechas[-1]["numero"] if hechas else int(cuenta["hechas"]) if contada == ciclo else 0,
         "maximo_agendado": numeradas[-1]["numero"] if numeradas else 0,
         "empezo_con_evaluacion": any(s.get("es_evaluacion") for s in del_ciclo),
         "evaluacion_turno_id": next((s["turno_id"] for s in del_ciclo if s.get("es_evaluacion")), None),
@@ -104,6 +137,14 @@ def numerar(turnos: list, previas=None, plan: int = PLAN_SESIONES, ahora: dateti
         "inicio_tratamiento_fecha": next((s["fecha_hora"] for s in del_ciclo
                                           if s["numero"] and not s.get("es_evaluacion")), None),
     }
+    dia_eval = dia_ar(actual["evaluacion_fecha"]) if actual["evaluacion_fecha"] else ""
+    if f_eval and dia_eval <= f_eval:
+        actual.update(evaluacion_fecha=actual["evaluacion_fecha"] if dia_eval == f_eval else _mediodia(f_eval),
+                      empezo_con_evaluacion=True)
+        dia_eval = f_eval
+    f_inicio = conf.get("fecha_inicio") or ""
+    if f_inicio and dia_eval <= f_inicio:
+        actual["inicio_tratamiento_fecha"] = _mediodia(f_inicio)
     actual["restantes"] = max(0, plan - actual["maximo_agendado"]) if actual["conocido"] else None
     return {"sesiones": sesiones, "actual": actual}
 
@@ -155,7 +196,7 @@ def tratamiento_paciente(pid: str, sb=None, ahora: datetime = None) -> dict:
     clinicos = [t for t in turnos if not es_canto(t)]
     conf = datos_paciente(pid)
     plan = int(conf.get("plan") or PLAN_SESIONES)
-    res = numerar(clinicos, conf.get("previas"), plan, ahora, conf.get("reinicios"))
+    res = numerar(clinicos, conf.get("previas"), plan, ahora, conf.get("reinicios"), conf)
     res["previas"] = conf.get("previas")
     return res
 
@@ -184,7 +225,7 @@ def fijar_numero(pid: str, turno_id: str, numero: int, sb=None) -> dict:
         raise ValueError("Ese turno no es una sesión válida (cancelada, falta o de canto).")
     if s["ciclo"] > 0:
         raise ValueError("Ese turno está después de una evaluación: su número ya se sabe.")
-    return guardar_datos_paciente(pid, previas=max(0, int(numero) - s["numero"]))
+    return guardar_datos_paciente(pid, previas=max(0, int(numero) - s["numero"]), cuenta={})
 
 
 # ─── Rutas ─────────────────────────────────────────────────────────────

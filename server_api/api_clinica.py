@@ -181,6 +181,8 @@ async def crear_paciente(
         traceback.print_exc()
         raise HTTPException(status_code=409 if _es_dni_duplicado(str(e)) else 500,
                             detail=_mensaje_paciente(str(e)))
+    from borrar_errores import volver_a_aceptar
+    volver_a_aceptar(nombre_completo)  # si antes se había borrado ese nombre por error
     if avisos:
         result = {**result, "avisos": avisos}
     return JSONResponse(content=result)
@@ -1552,9 +1554,15 @@ async def actualizar_turno(
 
 
 @router.delete("/api/turnos/{turno_id}")
-async def eliminar_turno(turno_id: str):
-    res = _db_delete("turnos", turno_id)
-    return JSONResponse(content={"ok": res})
+def eliminar_turno(turno_id: str):
+    """Solo turnos cargados por error: con notas o realizados no se borran (se cancelan)."""
+    if supabase:
+        from borrar_errores import borrar_turno
+        try:
+            borrar_turno(turno_id, supabase)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+    return JSONResponse(content={"ok": True})
 
 
 # ─── DASHBOARD / ESTADÍSTICAS ───────────────────────────────

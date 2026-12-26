@@ -9,6 +9,7 @@ export type Estado = 'evaluacion' | 'tratamiento' | 'reevaluacion' | 'apto' | 'a
 export interface ResumenEstado {
   paciente_id: string; estado: Estado; nombre_estado: string; automatico: boolean; motivo: string; desde: string;
   cargado: string | null; primera_visita: string | null; evaluacion: string | null; ultima_evaluacion: string | null;
+  inicio_tratamiento: string | null; corregido: ('fecha_evaluacion' | 'fecha_inicio' | 'cuenta')[];
   proxima: string | null; faltan: string[];
   sesiones: { hechas: number; plan: number; conocido: boolean; sin_confirmar: number; faltas: number; canceladas: number };
 }
@@ -32,7 +33,7 @@ export function ChipEstado({ r, onClick }: { r: ResumenEstado; onClick?: () => v
   const contenido = <><span className={`w-2 h-2 rounded-full ${e.punto}`} />{e.nombre}</>;
   const clase = `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold whitespace-nowrap ${e.chip}`;
   return onClick
-    ? <button type="button" onClick={onClick} className={`${clase} hover:brightness-95`} title="Cambiar estado">{contenido}</button>
+    ? <button type="button" onClick={onClick} className={`${clase} hover:brightness-95`} title="Editar estado, fechas y sesiones">{contenido}</button>
     : <span className={clase}>{contenido}</span>;
 }
 
@@ -67,11 +68,36 @@ export function Fechas({ r }: { r: ResumenEstado }) {
       <div><dt className="inline text-slate-500 dark:text-slate-400">{r.evaluacion ? 'Evaluación: ' : 'Primera visita: '}</dt><dd className="inline font-semibold">{primera ? fechaCorta(primera) : 'todavía no vino'}</dd></div>
       {r.ultima_evaluacion && r.ultima_evaluacion !== r.evaluacion &&
         <div><dt className="inline text-slate-500 dark:text-slate-400">Reevaluación: </dt><dd className="inline font-semibold">{fechaCorta(r.ultima_evaluacion)}</dd></div>}
+      {r.inicio_tratamiento && r.estado !== 'apto' &&
+        <div><dt className="inline text-slate-500 dark:text-slate-400">Inicio trat.: </dt><dd className="inline font-semibold">{fechaCorta(r.inicio_tratamiento)}</dd></div>}
       {r.proxima && <div><dt className="inline text-slate-500 dark:text-slate-400">Próxima: </dt><dd className="inline font-semibold">{fechaCorta(r.proxima)}</dd></div>}
     </dl>
   );
 }
 
+const HOY = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const dia = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }) : '');
+/** Una fecha futura (turno agendado) la maneja la agenda: acá se corrige lo que ya pasó. */
+const pasada = (v: string | null) => (dia(v) <= HOY() ? dia(v) : '');
+const CAMPO = 'mt-1 w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 rounded-xl text-sm font-normal';
+
+function Campo({ rotulo, corregido, onAuto, ...input }: {
+  rotulo: string; corregido?: boolean; onAuto?: () => void;
+} & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div>
+      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">{rotulo}
+        <input {...input} className={CAMPO} />
+      </label>
+      {corregido && (
+        <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Corregido a mano ·{' '}
+          <button type="button" onClick={onAuto} className="font-bold underline">volver a automático</button></p>
+      )}
+    </div>
+  );
+}
+
+/** Corrige lo que la app calculó sola: estado, fechas y sesiones. Manda solo lo que se tocó. */
 export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
   r: ResumenEstado; nombre: string; onListo: (nuevo: ResumenEstado) => void; onCerrar: () => void;
 }) {
@@ -79,11 +105,24 @@ export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
   const [motivo, setMotivo] = useState(r.motivo);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
-  const guardar = async (valor: Estado | '') => {
+  const inicial = { desde: pasada(r.desde || null), fecha_evaluacion: pasada(r.ultima_evaluacion), fecha_inicio: pasada(r.inicio_tratamiento),
+    hechas: String(r.sesiones.hechas), plan: String(r.sesiones.plan) };
+  const [f, setF] = useState(inicial);
+  const poner = (k: keyof typeof inicial) => (e: React.ChangeEvent<HTMLInputElement>) => setF(p => ({ ...p, [k]: e.target.value }));
+  const guardar = async () => {
+    const cambios: Record<string, string> = {};
+    (['fecha_evaluacion', 'fecha_inicio', 'hechas', 'plan'] as const).forEach(k => {
+      if (f[k] !== inicial[k] && (estado !== 'apto' || k === 'fecha_evaluacion')) cambios[k] = f[k];
+    });
+    if (estado !== r.estado || motivo !== r.motivo || f.desde !== inicial.desde) Object.assign(cambios, { estado, motivo, desde: f.desde });
+    if (!Object.keys(cambios).length) { onCerrar(); return; }
+    await enviar(cambios);
+  };
+  const enviar = async (cambios: Record<string, string>) => {
     setGuardando(true); setError('');
     try {
-      const res = await fetch(`${BACKEND_URL}/api/pacientes/${r.paciente_id}/estado`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado: valor, motivo: valor ? motivo : '' }) });
+      const res = await fetch(`${BACKEND_URL}/api/pacientes/${r.paciente_id}/seguimiento`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cambios) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.detail || `Error ${res.status}`);
       onListo(j);
@@ -91,12 +130,13 @@ export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
   };
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={onCerrar}>
-      <div role="dialog" aria-modal="true" aria-label={`Estado de ${nombre}`} onClick={e => e.stopPropagation()}
+      <div role="dialog" aria-modal="true" aria-label={`Editar seguimiento de ${nombre}`} onClick={e => e.stopPropagation()}
         className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-5">
         <div className="flex items-start justify-between gap-3 mb-3">
-          <h3 className="font-bold text-slate-900 dark:text-white">Estado de {nombre}</h3>
+          <h3 className="font-bold text-slate-900 dark:text-white">Editar seguimiento de {nombre}</h3>
           <button onClick={onCerrar} aria-label="Cerrar" className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-white"><X size={18} /></button>
         </div>
+        <p className="mb-3 text-[11px] text-slate-500 dark:text-slate-400">Se calcula solo con la agenda. Corregí acá únicamente lo que esté mal.</p>
         <div className="space-y-2">
           {(Object.keys(ESTADOS) as Estado[]).map(k => (
             <button key={k} type="button" onClick={() => setEstado(k)} aria-pressed={estado === k}
@@ -118,13 +158,26 @@ export function CambiarEstado({ r, nombre, onListo, onCerrar }: {
           <input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={200}
             className="mt-1 w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 rounded-xl text-sm font-normal" />
         </label>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <Campo rotulo={`En ${ESTADOS[estado].nombre.toLowerCase()} desde`} type="date" max={HOY()} value={f.desde} onChange={poner('desde')} />
+          <Campo rotulo="Fecha de evaluación" type="date" max={HOY()} value={f.fecha_evaluacion} onChange={poner('fecha_evaluacion')}
+            corregido={r.corregido.includes('fecha_evaluacion')} onAuto={() => enviar({ fecha_evaluacion: '' })} />
+          {estado !== 'apto' && <>
+            <Campo rotulo="Inicio del tratamiento" type="date" max={HOY()} value={f.fecha_inicio} onChange={poner('fecha_inicio')}
+              corregido={r.corregido.includes('fecha_inicio')} onAuto={() => enviar({ fecha_inicio: '' })} />
+            <span />
+            <Campo rotulo="Sesiones hechas" type="number" min={0} max={200} value={f.hechas} onChange={poner('hechas')}
+              corregido={r.corregido.includes('cuenta')} onAuto={() => enviar({ hechas: '' })} />
+            <Campo rotulo="Total de sesiones" type="number" min={1} max={60} value={f.plan} onChange={poner('plan')} />
+          </>}
+        </div>
         {error && <p role="alert" className="mt-2 text-xs font-semibold text-red-600 dark:text-red-400">{error}</p>}
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           {!r.automatico && (
-            <button type="button" disabled={guardando} onClick={() => guardar('')} title="Lo calcula solo según los turnos"
-              className="mr-auto px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:underline">Volver a automático</button>
+            <button type="button" disabled={guardando} onClick={() => enviar({ estado: '' })} title="Lo calcula solo según los turnos"
+              className="mr-auto px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:underline">Estado automático</button>
           )}
-          <button type="button" disabled={guardando} onClick={() => guardar(estado)}
+          <button type="button" disabled={guardando} onClick={guardar}
             className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold disabled:opacity-60">{guardando ? 'Guardando…' : 'Guardar'}</button>
         </div>
       </div>

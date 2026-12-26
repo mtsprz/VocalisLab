@@ -4,6 +4,7 @@ import { useClinical } from './ClinicalContext';
 import { CENTROS, LUGARES, Lugar, lugarPaciente, estiloLugar } from './centros';
 import LugarBadge, { IconoLugar } from './LugarBadge';
 import ArchivosPaciente from './ArchivosPaciente';
+import QuitarPaciente from './QuitarPaciente';
 import { CambiarEstado, ChipEstado, ESTADOS, Estado, Fechas, ResumenEstado, Sesiones } from './estadoPaciente';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
@@ -163,26 +164,22 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
     setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('¿Eliminar este paciente?')) return;
-    const r = await fetch(`${BACKEND_URL}/api/pacientes/${id}`, { method: 'DELETE' }).catch(() => null);
-    if (!r || !r.ok) {
-      const d = r ? await r.json().catch(() => ({})) : {};
-      alert(`No se pudo eliminar el paciente: ${(d as any).detail || 'error de conexión'}`);
-    }
-    loadPacientes();
-  };
 
   const visibles = pacientes
     .filter(p => filtroTipo === 'todos' || (filtroTipo === 'canto' ? p.tipo_atencion === 'canto' : p.tipo_atencion !== 'canto'))
     .filter(p => filtroTipo !== 'voz' || filtroLugar === 'todos' || lugarPaciente(p) === filtroLugar)
     .filter(p => filtroTipo !== 'voz' || filtroEstado === 'todos' || estados[p.id]?.estado === filtroEstado);
+  const [aQuitar, setAQuitar] = useState<{ id: string; nombre: string } | null>(null);
   const columnas = filtroTipo === 'canto' ? 6 : 7;
 
   const set = (field: string) => (v: string) => setForm(prev => ({ ...prev, [field]: v }));
 
   return (
     <div className="max-w-6xl mx-auto w-full space-y-4">
+      {aQuitar && (
+        <QuitarPaciente paciente={aQuitar} onCerrar={() => setAQuitar(null)}
+          onListo={() => { setAQuitar(null); loadPacientes(); }} />
+      )}
       {/* Pacientes de voz / alumnos de canto */}
       {/* Solo pacientes clínicos: los alumnos de canto tienen su sección aparte. */}
       <div className="flex flex-wrap items-center gap-2">
@@ -441,7 +438,11 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                         {r.motivo && <span className="block mt-1 text-[11px] text-slate-500 dark:text-slate-400 max-w-[12rem]">{r.motivo}</span>}
                       </> : '—'}</td>
                       <td className="px-4 py-3.5">{r ? <Sesiones r={r} /> : '—'}</td>
-                      <td className="px-4 py-3.5">{r ? <Fechas r={r} /> : '—'}</td>
+                      <td className="px-4 py-3.5">{r ? <>
+                        <Fechas r={r} />
+                        <button type="button" onClick={() => setCambiando(p)}
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"><Edit2 size={11} /> Corregir</button>
+                      </> : '—'}</td>
                     </>;
                   })()}
                   {filtroTipo === 'canto' && <>
@@ -500,9 +501,9 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
                       <Edit2 size={15} />
                     </button>
                     <button
-                      onClick={() => handleDelete(p.id)}
+                      onClick={() => setAQuitar({ id: p.id, nombre: p.nombre_completo })}
                       className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                      title="Eliminar registro"
+                      title="Archivar, o borrar si se cargó por error"
                     >
                       <Trash2 size={15} />
                     </button>
@@ -514,7 +515,7 @@ export default function PacientesModule({ onSelectPaciente }: Props) {
         </div>
       </div>
       {cambiando && estados[cambiando.id] && (
-        <CambiarEstado r={estados[cambiando.id]} nombre={cambiando.nombre_completo} onCerrar={() => setCambiando(null)}
+        <CambiarEstado key={cambiando.id} r={estados[cambiando.id]} nombre={cambiando.nombre_completo} onCerrar={() => setCambiando(null)}
           onListo={nuevo => { setEstados(e => ({ ...e, [nuevo.paciente_id]: nuevo })); setCambiando(null); }} />
       )}
       {archivosDe && <ArchivosPaciente paciente={archivosDe} onClose={() => setArchivosDe(null)} />}

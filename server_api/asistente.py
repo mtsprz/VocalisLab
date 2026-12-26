@@ -325,12 +325,14 @@ def h_buscar_paciente(texto: str) -> dict:
         lambda campos: _sb().table("pacientes").select(campos).limit(5000),
         "id, nombre_completo, nombre, centro, obra_social, ocupacion, activo",
         "id, nombre_completo, nombre, ocupacion, activo")
-    hallados, parecidos = [], []
+    hallados, parecidos, archivados = [], [], []
     for p in filas:
-        if p.get("activo") is False:
-            continue
         nombre = _norm(p.get("nombre_completo") or p.get("nombre") or "")
         exacto = bool(palabras) and all(w in nombre for w in palabras)
+        if p.get("activo") is False:
+            if exacto:
+                archivados.append({"paciente_id": p["id"], "nombre": p.get("nombre_completo") or p.get("nombre")})
+            continue
         if exacto or (palabras and all(any(SequenceMatcher(None, w, n).ratio() >= 0.8 for n in nombre.split())
                                        for w in palabras)):
             (hallados if exacto else parecidos).append({"paciente_id": p["id"], "nombre": p.get("nombre_completo") or p.get("nombre"),
@@ -339,7 +341,8 @@ def h_buscar_paciente(texto: str) -> dict:
     if not hallados and parecidos:
         return {"cantidad": len(parecidos), "pacientes": parecidos[:10],
                 "nota": "No hay coincidencia exacta: son nombres parecidos."}
-    return {"cantidad": len(hallados), "pacientes": hallados[:10]}
+    return {"cantidad": len(hallados), "pacientes": hallados[:10],
+            **({"archivados": archivados[:10]} if archivados else {})}
 
 
 def _uno(tabla: str, pid: str, orden: str, campos: str = "*"):
@@ -2131,7 +2134,236 @@ def e_completar_datos(paciente_id: str, **datos) -> dict:
                      + (f" Todavía falta: {', '.join(faltan)}." if faltan else " No falta ningún dato.")}
 
 
+def _dia_pasado(texto) -> str:
+    """Fecha ya ocurrida, como la dijo: «10/12» o «el lunes» son los últimos, no los próximos."""
+    from fechas import resolver_fecha
+    d, hoy = resolver_fecha(texto), _ahora().date()
+    if d > hoy:
+        d = d.replace(year=d.year - 1) if re.search(r"\d", str(texto)) else d - timedelta(days=7)
+    return d.isoformat()
+
+
+def _edicion(datos: dict) -> dict:
+    out = {}
+    for k in ("estado", "motivo", "desde", "fecha_evaluacion", "fecha_inicio", "hechas", "plan"):
+        v = datos.get(k)
+        if v is None or v == "":
+            continue
+        if str(v).strip().lower() in ("automatico", "automático"):
+            out[k] = ""
+        else:
+            out[k] = _dia_pasado(v) if k in ("desde", "fecha_evaluacion", "fecha_inicio") else v
+    return out
+
+
+def _dd(iso) -> str:
+    return a_ar(iso).strftime("%d/%m/%Y") if iso else "sin fecha"
+
+
+def p_corregir_seguimiento(paciente_id: str, **datos) -> dict:
+    from estado_paciente import calcular_edicion
+    p = _clinico(paciente_id)
+    if not p:
+        return {"error": "Paciente inexistente o alumno de canto: buscalo con buscar_paciente."}
+    datos = _edicion(datos)
+    if "desde" in datos and "estado" not in datos:
+        return {"error": "Decime también a qué estado corresponde esa fecha."}
+    try:
+        _, r = calcular_edicion(paciente_id, datos, _sb())
+    except ValueError as e:
+        return {"error": str(e)}
+    s = r["sesiones"]
+    return {"resumen": f"Corregir el seguimiento de {p.get('nombre_completo')}. Queda así:\n"
+                       f"• Estado: {r['nombre_estado']}{' (automático)' if r['automatico'] else ''}\n"
+                       f"• Evaluación: {_dd(r['ultima_evaluacion'])}\n"
+                       f"• Inicio del tratamiento: {_dd(r['inicio_tratamiento'])}\n"
+                       f"• Sesiones: {s['hechas']} de {s['plan']}"}
+
+
+def e_corregir_seguimiento(paciente_id: str, **datos) -> dict:
+    from estado_paciente import editar_seguimiento
+    editar_seguimiento(paciente_id, _edicion(datos), _sb())
+    return {"texto": f"✅ Corregido el seguimiento de {_nombre_paciente(paciente_id)}."}
+
+
+TIPOS_CORREGIBLES = {"evaluacion": ("evaluacion", "Evaluación"), "tratamiento": ("terapia", "Tratamiento"),
+                     "control": ("control", "Control"), "apto": ("evaluacion", "Apto fonoaudiológico")}
+
+
+def p_tipo_turno(turno_id: str, tipo: str) -> dict:
+    t = _turno(turno_id)
+    if not t:
+        return {"error": "Turno inexistente: consultá la agenda para obtener el turno_id."}
+    if tipo not in TIPOS_CORREGIBLES:
+        return {"error": f"tipo debe ser uno de {list(TIPOS_CORREGIBLES)}"}
+    return {"resumen": f"Corregir el turno de {(t.get('pacientes') or {}).get('nombre_completo')} del "
+                       f"{_cuando_largo(t['fecha_hora'])}: es {TIPOS_CORREGIBLES[tipo][1].lower()}."}
+
+
+def e_tipo_turno(turno_id: str, tipo: str) -> dict:
+    t, motivo = TIPOS_CORREGIBLES[tipo]
+    _actualizar_turno(turno_id, tipo=t, motivo=motivo)
+    return {"texto": f"✅ Listo: ese turno es {motivo.lower()}."}
+
+
+CAMPOS_FICHA = {"nombre_completo": "nombre", "sexo": "sexo", "centro": "lugar", "derivador": "derivador"}
+
+
+def _campos_ficha(datos: dict) -> dict:
+    out = {k: " ".join(str(datos.get(k) or "").split())[:200] for k in CAMPOS_FICHA if datos.get(k)}
+    if not out:
+        raise ValueError("¿Qué corrijo de la ficha? Puedo cambiar nombre, sexo, lugar o derivador.")
+    if out.get("centro") and out["centro"] not in NOMBRE_CENTRO:
+        raise ValueError(f"centro debe ser uno de {list(NOMBRE_CENTRO)}")
+    if out.get("sexo") and out["sexo"] not in ("masculino", "femenino"):
+        raise ValueError("sexo: masculino o femenino")
+    if out.get("nombre_completo") and len(out["nombre_completo"].split()) < 2:
+        raise ValueError("Decime nombre y apellido.")
+    return out
+
+
+def p_corregir_ficha(paciente_id: str, **datos) -> dict:
+    p = (_sb().table("pacientes").select("*").eq("id", paciente_id).execute().data or [{}])[0]
+    if not p.get("id"):
+        return {"error": "Paciente inexistente: buscalo con buscar_paciente."}
+    ver = lambda c, v: NOMBRE_CENTRO.get(v, v) if c == "centro" else v  # noqa: E731
+    lineas = [f"• {CAMPOS_FICHA[c]}: «{ver(c, p.get(c)) or 'vacío'}» → «{ver(c, v)}»" for c, v in _campos_ficha(datos).items()]
+    return {"resumen": f"Corregir la ficha de {p.get('nombre_completo')}:\n" + "\n".join(lineas)}
+
+
+def e_corregir_ficha(paciente_id: str, **datos) -> dict:
+    c = _campos_ficha(datos)
+    if c.get("nombre_completo"):
+        c["nombre"] = c["nombre_completo"]
+    _sb().table("pacientes").update(c).eq("id", paciente_id).execute()
+    return {"texto": f"✅ Ficha corregida: {_nombre_paciente(paciente_id)}."}
+
+
+def p_archivar_paciente(paciente_id: str, reactivar: bool = False) -> dict:
+    nombre = _nombre_paciente(paciente_id)
+    if not nombre:
+        return {"error": "Paciente inexistente: buscalo con buscar_paciente."}
+    return {"resumen": f"Volver a poner a {nombre} en la lista de pacientes." if reactivar else
+            f"Archivar a {nombre}: sale de la lista y se conserva todo."}
+
+
+def e_archivar_paciente(paciente_id: str, reactivar: bool = False) -> dict:
+    _sb().table("pacientes").update({"activo": bool(reactivar)}).eq("id", paciente_id).execute()
+    return {"texto": f"✅ {_nombre_paciente(paciente_id)}: {'de nuevo en la lista' if reactivar else 'archivado'}."}
+
+
+def h_notas_sesiones(paciente_id: str) -> dict:
+    from notas_sesion import listar
+    r = listar(paciente_id, _sb())
+    return {"paciente": r["paciente"], "sesiones": [
+        {k: s[k] for k in ("turno_id", "fecha_hora", "etiqueta", "condicion", "notas")} for s in r["sesiones"][:15]]}
+
+
+def h_borrador_nota(paciente_id: str) -> dict:
+    """Nota sugerida desde la última grabación transcripta. No guarda nada."""
+    from notas_sesion import _grabaciones, borrador
+    grab = [g for g in _grabaciones(paciente_id, _sb()) if g["transcripta"]]  # la más nueva primero
+    if not grab:
+        return {"error": "Ese paciente no tiene grabaciones transcriptas."}
+    return {"grabacion": _dd(grab[0]["fecha"]), **borrador(paciente_id, grab[0]["id"], _sb()),
+            "aviso": "Es un borrador: mostráselo y guardalo solo si Matías lo aprueba."}
+
+
+def _nota_actual(paciente_id: str, turno_id: str, indice, empieza: str) -> str:
+    from notas_sesion import listar
+    s = next((x for x in listar(paciente_id, _sb())["sesiones"] if x["turno_id"] == turno_id), None)
+    n = next((x for x in (s or {}).get("notas", []) if x["indice"] == int(indice)), None)
+    if not n or not str(empieza or "").strip() or not n["texto"].startswith(str(empieza).strip()[:40]):
+        raise ValueError("No encuentro esa nota o cambió: volvé a leer notas_sesiones.")
+    if n["origen"] == "agenda":
+        raise ValueError("Eso lo escribió la agenda: agregá una nota aparte con anotar_turno.")
+    return n["texto"]
+
+
+def p_corregir_nota(paciente_id: str, turno_id: str, indice, empieza: str, texto: str) -> dict:
+    antes = _nota_actual(paciente_id, turno_id, indice, empieza)
+    if not str(texto or "").strip():
+        return {"error": "La nota no puede quedar vacía: la historia clínica no se borra."}
+    return {"resumen": f"Corregir la nota de {_nombre_paciente(paciente_id)} del "
+                       f"{_cuando_largo(_turno(turno_id)['fecha_hora'])}.\nAntes: {antes}\nQueda: {str(texto).strip()}"}
+
+
+def e_corregir_nota(paciente_id: str, turno_id: str, indice, empieza: str, texto: str) -> dict:
+    from notas_sesion import editar
+    editar(paciente_id, turno_id, int(indice), texto, _nota_actual(paciente_id, turno_id, indice, empieza), _sb())
+    return {"texto": "✅ Nota corregida."}
+
+
+HERRAMIENTAS["notas_sesiones"] = (h_notas_sesiones, "Notas del paciente sesión por sesión (con turno_id e indice de "
+                                                    "cada nota). args: {paciente_id}")
+HERRAMIENTAS["borrador_nota"] = (h_borrador_nota, "Arma un borrador de nota desde la última grabación del paciente. "
+                                                  "Mostralo; si lo aprueba, guardalo con registrar_evolucion o "
+                                                  "anotar_turno. args: {paciente_id}")
 ACCIONES.update({
+    "corregir_seguimiento": (p_corregir_seguimiento, e_corregir_seguimiento,
+                             "Corrige a mano lo que la app calculó mal (error de la agenda): args: {paciente_id, "
+                             "fecha_evaluacion?, fecha_inicio? (inicio del tratamiento), hechas? (sesiones hechas "
+                             "hasta hoy), plan? (total), estado?: 'evaluacion'|'tratamiento'|'reevaluacion'|'apto'|"
+                             "'alta', desde? (fecha de ese estado), motivo?}. Fechas COMO LAS DIJO. 'automatico' en "
+                             "un campo lo devuelve al cálculo automático. Solo los campos que él nombró."),
+    "tipo_turno": (p_tipo_turno, e_tipo_turno, "Corrige qué es UN turno: args: {turno_id, tipo: "
+                                               f"uno de {list(TIPOS_CORREGIBLES)}}}"),
+    "corregir_ficha": (p_corregir_ficha, e_corregir_ficha,
+                       "Corrige nombre, sexo, lugar o derivador de una ficha. args: {paciente_id, nombre_completo?, "
+                       "sexo?: 'masculino'|'femenino', centro?: 'fonoar_la_plata'|'due_brandsen'|'virtual'|'otro', "
+                       "derivador?}. Para DNI, teléfono, email, etc. usá completar_datos."),
+    "archivar_paciente": (p_archivar_paciente, e_archivar_paciente,
+                          "Saca a un paciente de la lista conservando todo, o lo vuelve a poner. args: {paciente_id, "
+                          "reactivar?: true} (los archivados salen en 'archivados' de buscar_paciente)."),
+    "corregir_nota": (p_corregir_nota, e_corregir_nota,
+                      "Corrige una nota ya guardada. args: {paciente_id, turno_id, indice, empieza: primeras palabras "
+                      "EXACTAS de la nota actual, texto: la nota completa corregida} (de notas_sesiones)."),
+})
+
+
+def p_borrar_paciente(paciente_id: str) -> dict:
+    from borrar_errores import motivo_no, revisar
+    try:
+        r = revisar(paciente_id, _sb())
+    except HTTPException as e:
+        return {"error": str(e.detail)}
+    if not r["se_puede_borrar"]:
+        return {"error": motivo_no(r)}
+    datos = f" Ojo: tiene cargado {', '.join(r['datos'])}." if r["datos"] else ""
+    return {"resumen": f"BORRAR a «{r['nombre']}» porque no es un paciente, con sus {r['turnos']} turno(s). No se puede "
+                       f"deshacer. No tiene nada clínico cargado.{datos} Si Fonoar lo vuelve a mandar, no lo cargo."}
+
+
+def e_borrar_paciente(paciente_id: str) -> dict:
+    from borrar_errores import borrar_paciente
+    return {"texto": f"✅ Borré a «{borrar_paciente(paciente_id, _sb())['nombre']}» y sus turnos."}
+
+
+def p_borrar_turno(turno_id: str) -> dict:
+    from borrar_errores import turno_protegido
+    t = _turno(turno_id)
+    if not t:
+        return {"error": "Turno inexistente: consultá la agenda para obtener el turno_id."}
+    motivo = turno_protegido(t, _sb())
+    if motivo:
+        return {"error": motivo}
+    return {"resumen": f"BORRAR el turno de {(t.get('pacientes') or {}).get('nombre_completo')} del "
+                       f"{_cuando_largo(t['fecha_hora'])}, que se cargó por error. No se puede deshacer. El paciente queda."}
+
+
+def e_borrar_turno(turno_id: str) -> dict:
+    from borrar_errores import borrar_turno
+    borrar_turno(turno_id, _sb())
+    return {"texto": "✅ Turno borrado."}
+
+
+ACCIONES.update({
+    "borrar_mal_cargado": (p_borrar_paciente, e_borrar_paciente,
+                           "«Borrá eso, no es un paciente»: borra una ficha creada por error y sus turnos. Solo si "
+                           "está vacía. args: {paciente_id}. No la uses para un paciente real que dejó de venir."),
+    "borrar_turno": (p_borrar_turno, e_borrar_turno,
+                     "Borra UN turno cargado por error (no existió). Si el paciente canceló o faltó usá estado_turno. "
+                     "args: {turno_id}"),
     "estado_paciente": (p_estado_paciente, e_estado_paciente,
                         "Cambia el estado de un paciente clínico. args: {paciente_id, estado: 'evaluacion'|"
                         "'tratamiento'|'reevaluacion' (volvió después de un alta: lo mandó el otorrino, lo operaron, "
@@ -2193,7 +2425,7 @@ def _sistema() -> str:
         "hablando) y preguntá solo lo que de verdad falta, todo en una sola pregunta.\n"
         "- Para ofrecer horarios o ver si hay lugar usá huecos_libres. Si Matías cuenta cómo le fue en una "
         "sesión (o dicta la evolución), usá registrar_evolucion con el texto ordenado.\n"
-        "- Lo que no está en la lista (borrar pacientes, cuadernillos, informes) se hace "
+        "- Lo que no está en la lista (cuadernillos, informes) se hace "
         "desde la app: decilo.\n"
         "- Si hay varios pacientes o turnos posibles, preguntá cuál, por nombre y horario.\n"
         "- NUNCA le pidas ni le muestres a Matías un ID: no los ve en ningún lado. El turno_id sale de agenda y "
@@ -2660,11 +2892,13 @@ def aviso_agenda_importada(resultado: dict) -> None:
         extra = " · NUEVO" if d.get("accion_paciente") == "nuevo" else ""
         if d.get("accion_turno") == "movido":
             extra += f" · lo pasé de las {d['antes']}"
-        tipo = TIPO_TURNO.get(d.get("tipo"), d.get("tipo"))
+        tipo = "apto fonoaudiológico" if (d.get("motivo") or "").startswith("Apto") else \
+            TIPO_TURNO.get(d.get("tipo"), d.get("tipo"))
         os_txt = f", {d['obra_social']}" if d.get("obra_social") else ""
         lineas.append(f"• {d['hora']} {d['paciente']} ({tipo}{os_txt}){extra}")
     if resultado.get("bloqueados"):
-        lineas.append(f"🚫 Horarios bloqueados: {', '.join(resultado['bloqueados'])}.")
+        lineas.append(f"🚫 Horarios bloqueados: {', '.join(resultado['bloqueados'])}. "
+                      "Si alguno es de alguien (paciente o clase de canto), decime quién y lo agendo.")
     propuestas = []
     for d in dudosos:
         linea = f"❓ {d['hora']} «{d.get('original') or d['paciente']}»: no queda claro quién es y NO lo agendé."

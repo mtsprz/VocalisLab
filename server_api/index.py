@@ -403,6 +403,8 @@ from tratamiento import router as tratamiento_router
 app.include_router(tratamiento_router)
 from estado_paciente import router as estado_paciente_router
 app.include_router(estado_paciente_router)
+from borrar_errores import router as borrar_errores_router
+app.include_router(borrar_errores_router)
 from notas_sesion import router as notas_sesion_router
 app.include_router(notas_sesion_router)
 from protocolo import router as protocolo_router
