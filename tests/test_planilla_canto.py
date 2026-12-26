@@ -194,10 +194,42 @@ def test_de_vacaciones_no_tiene_clases_aunque_siga_en_la_planilla():
                              "datos_canto": {"pausa_hasta": "2026-12-10"}}],
                  turnos=[{"id": "t1", "paciente_id": "p-juan", "fecha_hora": "2026-12-02T16:00:00-03:00",
                           "estado": "programado", "notas": NOTA_PLANILLA}])
+    filas = [list(f) for f in FILAS]
+    filas[2][0] = "MIÉRCOLES"  # sin fechas puntuales
     for _ in range(2):  # el script corre cada hora: no se vuelven a crear
-        importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
+        importar_planilla(parsear_planilla(filas, hoy=HOY), sb=base, hoy=HOY)
     assert _clases(base, "p-juan") == [("2026-12-02T16:00:00-03:00", "cancelado"),
                                        ("2026-12-16T16:00:00-03:00", "programado")]
     t1 = next(t for t in base.t["turnos"] if t["id"] == "t1")
     assert "de vacaciones hasta el 10/12/2026" in t1["notas"]
     assert base.t["pacientes"][0]["datos_canto"]["pausa_hasta"] == "2026-12-10"
+
+
+def _de_vacaciones():
+    return _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Bertotti", "tipo_atencion": "canto",
+                             "datos_canto": {"pausa_hasta": "2027-03-01", "horario": "Miercoles 16:00", "notas": "x"}}])
+
+
+def test_la_pausa_se_levanta_si_le_cambian_el_horario_en_la_planilla():
+    base = _de_vacaciones()
+    importar_planilla(parsear_planilla(FILAS, hoy=date(2026, 12, 1)), sb=base, hoy=date(2026, 12, 1))
+    assert _clases(base, "p-juan") == []  # misma fila de siempre: la pausa sigue
+    filas = [list(f) for f in FILAS]
+    filas[2][1] = "11 HS"
+    r = importar_planilla(parsear_planilla(filas, hoy=date(2026, 12, 1)), sb=base, hoy=date(2026, 12, 1))
+    assert ("2026-12-02T11:00:00-03:00", "programado") in _clases(base, "p-juan")
+    dc = base.t["pacientes"][0]["datos_canto"]
+    assert dc["pausa_hasta"] == "" and dc["notas"] == "x"
+    assert any("levanté la pausa" in c and "16:00 → Miercoles 11:00" in c for c in r["cambios"])
+
+
+def test_la_pausa_se_levanta_si_sale_de_la_planilla():
+    base = _de_vacaciones()
+    sin_juan = FILAS[:2] + FILAS[3:]
+    r = importar_planilla(parsear_planilla(sin_juan, hoy=HOY), sb=base, hoy=HOY)
+    assert base.t["pacientes"][0]["datos_canto"]["pausa_hasta"] == ""
+    assert any("quedó libre" in c for c in r["cambios"])
+    # Una lectura vacía de la planilla no levanta nada.
+    base = _de_vacaciones()
+    importar_planilla({"alumnos": []}, sb=base, hoy=HOY)
+    assert base.t["pacientes"][0]["datos_canto"]["pausa_hasta"] == "2027-03-01"

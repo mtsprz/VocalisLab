@@ -158,8 +158,9 @@ def clases_proximas(alumno: dict, hoy: date, semanas: int = SEMANAS) -> list:
 
 
 def _pausa(alumno: dict):
-    """Hasta cuándo está de vacaciones (sección Canto): antes de ese día no hay clases,
-    aunque siga figurando en la planilla."""
+    """Hasta cuándo está de vacaciones «por ahora» (sección Canto): antes de ese día no hay
+    clases fijas aunque siga en la planilla. Es provisorio: si la secretaria le cambia el
+    horario o lo saca de la planilla, la pausa se levanta y manda la planilla."""
     try:
         return date.fromisoformat(str(((alumno or {}).get("datos_canto") or {}).get("pausa_hasta") or ""))
     except ValueError:
@@ -252,6 +253,13 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
             else:
                 cand = []
         alumno = cand[0] if cand else None
+        pausa = _pausa(alumno)
+        antes = ((alumno or {}).get("datos_canto") or {}).get("horario") or ""
+        if pausa and antes and antes != datos_canto["horario"]:
+            res["cambios"].append(f"{a['nombre']}: actualizaron su horario en la planilla ({antes} → "
+                                  f"{datos_canto['horario'] or 'sin horario'}); levanté la pausa por vacaciones que "
+                                  f"iba hasta el {pausa.strftime('%d/%m')}. Si sigue de vacaciones, volvé a ponerla en Canto")
+            pausa, datos_canto["pausa_hasta"] = None, ""
         item = {"alumno": a["nombre"], "horario": datos_canto["horario"], "pagos": a.get("pagos") or {}}
         if alumno:
             item["accion"] = "existente"
@@ -289,9 +297,9 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                 res["avisos"] += avisos
                 por_nombre.setdefault(k, []).append(alumno)
         clases = clases_proximas(a, hoy)
-        pausa = _pausa(alumno)
-        if pausa:
-            clases = [(f, h) for f, h in clases if f >= pausa]
+        if pausa:  # una fecha puntual escrita en la planilla sí vale
+            puntuales = {f for f, _h in a.get("reemplazos") or []}
+            clases = [(f, h) for f, h in clases if f >= pausa or f in puntuales]
         item["clases"] = [f"{f.strftime('%d/%m')} {h[0]:02d}:{h[1]:02d}" for f, h in clases]
         # La planilla manda: sus clases futuras se mueven o se cancelan.
         pid = alumno.get("id") if alumno else None
@@ -342,6 +350,15 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
             if item["accion"] == "nuevo" or f <= hoy + timedelta(days=14):
                 res["cambios"].append(f"{a['nombre']}: nueva clase el {f.strftime('%d/%m')} a las {_hhmm(h)}")
         res["detalle"].append(item)
+    # Salió de la planilla estando de vacaciones: su horario quedó libre y la pausa ya no hace falta.
+    if datos.get("alumnos"):
+        for p in existentes:
+            if p.get("id") not in vistos and _es_canto(p) and _pausa(p):
+                res["cambios"].append(f"{p.get('nombre_completo')}: salió de la planilla; su horario "
+                                      f"({p['datos_canto'].get('horario') or 'sin dato'}) quedó libre y levanté la pausa")
+                if not simular:
+                    res["avisos"] += _actualizar_paciente(
+                        sb, p["id"], {"datos_canto": {**p["datos_canto"], "pausa_hasta": ""}})
     # Alumnos que salieron de la planilla: se cancelan sus clases futuras.
     for t in futuras:
         if t["paciente_id"] not in vistos and t["dt"].date() <= fin:

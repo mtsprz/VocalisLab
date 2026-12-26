@@ -112,8 +112,9 @@ function FichaAlumno({ alumno, onCambio, onUsarRutina }: { alumno: Alumno; onCam
             <option value="">—</option>{NOTAS.map(m => <option key={m} value={m}>{nombreNota(m)}</option>)}</select></label>
           <label>Nota más aguda<select className={campo} value={form.tesitura_aguda || ''} onChange={e => setForm({ ...form, tesitura_aguda: e.target.value })}>
             <option value="">—</option>{NOTAS.map(m => <option key={m} value={m}>{nombreNota(m)}</option>)}</select></label>
-          <label className="col-span-2">De vacaciones hasta (vacío = con clases)<input type="date" className={campo} value={form.pausa_hasta || ''}
-            onChange={e => setForm({ ...form, pausa_hasta: e.target.value })} /></label>
+          <label className="col-span-2">De vacaciones por ahora, hasta<input type="date" className={campo} value={form.pausa_hasta || ''}
+            onChange={e => setForm({ ...form, pausa_hasta: e.target.value })} />
+            <span className="text-[11px] text-gray-500">Provisorio: si en la planilla de Fonoar le cambian el horario o lo sacan, se levanta solo.</span></label>
           <label className="col-span-2">Objetivos<textarea className={campo} rows={2} value={form.objetivos || ''} onChange={e => setForm({ ...form, objetivos: e.target.value })} /></label>
           <label className="col-span-2">Notas<textarea className={campo} rows={2} value={form.notas || ''} onChange={e => setForm({ ...form, notas: e.target.value })} /></label>
         </div>
