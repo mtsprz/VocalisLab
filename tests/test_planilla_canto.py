@@ -187,3 +187,17 @@ def test_un_libre_ya_cargado_deja_de_tener_clases():
     filas[3][2] = "Libreeeeee"
     importar_planilla(parsear_planilla(filas, hoy=HOY), sb=base, hoy=HOY)
     assert _clases(base, "p-libre") == [("2026-11-25T17:00:00-03:00", "cancelado")]
+
+
+def test_de_vacaciones_no_tiene_clases_aunque_siga_en_la_planilla():
+    base = _Base(pacientes=[{"id": "p-juan", "nombre_completo": "Juan Bertotti", "tipo_atencion": "canto",
+                             "datos_canto": {"pausa_hasta": "2026-12-10"}}],
+                 turnos=[{"id": "t1", "paciente_id": "p-juan", "fecha_hora": "2026-12-02T16:00:00-03:00",
+                          "estado": "programado", "notas": NOTA_PLANILLA}])
+    for _ in range(2):  # el script corre cada hora: no se vuelven a crear
+        importar_planilla(parsear_planilla(FILAS, hoy=HOY), sb=base, hoy=HOY)
+    assert _clases(base, "p-juan") == [("2026-12-02T16:00:00-03:00", "cancelado"),
+                                       ("2026-12-16T16:00:00-03:00", "programado")]
+    t1 = next(t for t in base.t["turnos"] if t["id"] == "t1")
+    assert "de vacaciones hasta el 10/12/2026" in t1["notas"]
+    assert base.t["pacientes"][0]["datos_canto"]["pausa_hasta"] == "2026-12-10"

@@ -157,6 +157,15 @@ def clases_proximas(alumno: dict, hoy: date, semanas: int = SEMANAS) -> list:
     return sorted(clases)
 
 
+def _pausa(alumno: dict):
+    """Hasta cuándo está de vacaciones (sección Canto): antes de ese día no hay clases,
+    aunque siga figurando en la planilla."""
+    try:
+        return date.fromisoformat(str(((alumno or {}).get("datos_canto") or {}).get("pausa_hasta") or ""))
+    except ValueError:
+        return None
+
+
 # ─── Importación ───────────────────────────────────────────────────────
 
 def _es_canto(p: dict) -> bool:
@@ -280,6 +289,9 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                 res["avisos"] += avisos
                 por_nombre.setdefault(k, []).append(alumno)
         clases = clases_proximas(a, hoy)
+        pausa = _pausa(alumno)
+        if pausa:
+            clases = [(f, h) for f, h in clases if f >= pausa]
         item["clases"] = [f"{f.strftime('%d/%m')} {h[0]:02d}:{h[1]:02d}" for f, h in clases]
         # La planilla manda: sus clases futuras se mueven o se cancelan.
         pid = alumno.get("id") if alumno else None
@@ -297,10 +309,11 @@ def importar_planilla(datos: dict, sb=None, hoy: date = None, simular: bool = Fa
                              f"{_hhmm(hora_actual)} a {_hhmm(hora_nueva)}")
                     res["clases_movidas"] += 1
                 else:
-                    _cambiar(t, {"estado": "cancelado", "notas": (t.get("notas") or "")
-                                 + " · Cancelada: ya no figura en la planilla"},
+                    motivo = (f"de vacaciones hasta el {pausa.strftime('%d/%m/%Y')}" if pausa and dia < pausa
+                              else "ya no figura en la planilla")
+                    _cambiar(t, {"estado": "cancelado", "notas": (t.get("notas") or "") + f" · Cancelada: {motivo}"},
                              f"{a['nombre']}: cancelé la clase del {dia.strftime('%d/%m')} "
-                             f"{_hhmm(hora_actual)} (ya no figura en la planilla)")
+                             f"{_hhmm(hora_actual)} ({motivo})")
                     res["clases_canceladas"] += 1
         for f, h in clases:
             ya = False

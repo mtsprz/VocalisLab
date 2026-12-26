@@ -42,3 +42,12 @@ def test_estadisticas_de_una_grabacion_cantada():
     assert est["vibrato"] and 4.5 <= est["vibrato"]["hz"] <= 6.5
     assert "extensión usada Do3" in texto_canto(dict(est, duracion_s=2))
     assert texto_canto({"con_voz_pct": 0}).endswith("casi no se detecta voz cantada.")
+
+
+def test_fecha_de_regreso_de_vacaciones():
+    import pytest
+    from fastapi import HTTPException
+    assert limpiar_cambios({"pausa_hasta": "2027-03-01"}) == {"pausa_hasta": "2027-03-01"}
+    assert limpiar_cambios({"pausa_hasta": ""}) == {"pausa_hasta": ""}
+    with pytest.raises(HTTPException):
+        limpiar_cambios({"pausa_hasta": "marzo"})

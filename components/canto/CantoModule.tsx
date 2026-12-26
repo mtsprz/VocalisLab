@@ -18,7 +18,7 @@ interface Tema { id?: string; titulo: string; artista: string; tono: string; enl
 interface Entrada { fecha: string; turno_id?: string; trabajado: string; tarea: string }
 interface Alumno {
   id: string; nombre: string; telefono: string; email: string; activo: boolean; edad?: string; horario: string;
-  pago_mes: string; pagos: Record<string, string>; nivel: string; tesitura_grave: string; tesitura_aguda: string;
+  pago_mes: string; pagos: Record<string, string>; nivel: string; tesitura_grave: string; tesitura_aguda: string; pausa_hasta?: string;
   objetivos: string; modalidad: string; notas: string; repertorio: Tema[]; rutina: RutinaGuardada[];
   bitacora: Entrada[]; clases: { asistidas: number; faltas: number; canceladas: number; sin_confirmar: number; proxima: string | null };
 }
@@ -112,11 +112,13 @@ function FichaAlumno({ alumno, onCambio, onUsarRutina }: { alumno: Alumno; onCam
             <option value="">—</option>{NOTAS.map(m => <option key={m} value={m}>{nombreNota(m)}</option>)}</select></label>
           <label>Nota más aguda<select className={campo} value={form.tesitura_aguda || ''} onChange={e => setForm({ ...form, tesitura_aguda: e.target.value })}>
             <option value="">—</option>{NOTAS.map(m => <option key={m} value={m}>{nombreNota(m)}</option>)}</select></label>
+          <label className="col-span-2">De vacaciones hasta (vacío = con clases)<input type="date" className={campo} value={form.pausa_hasta || ''}
+            onChange={e => setForm({ ...form, pausa_hasta: e.target.value })} /></label>
           <label className="col-span-2">Objetivos<textarea className={campo} rows={2} value={form.objetivos || ''} onChange={e => setForm({ ...form, objetivos: e.target.value })} /></label>
           <label className="col-span-2">Notas<textarea className={campo} rows={2} value={form.notas || ''} onChange={e => setForm({ ...form, notas: e.target.value })} /></label>
         </div>
         <button disabled={guardando} onClick={() => guardar({ nivel: form.nivel, modalidad: form.modalidad, tesitura_grave: form.tesitura_grave,
-          tesitura_aguda: form.tesitura_aguda, objetivos: form.objetivos, notas: form.notas })}
+          tesitura_aguda: form.tesitura_aguda, objetivos: form.objetivos, notas: form.notas, pausa_hasta: form.pausa_hasta || '' })}
           className="mt-3 px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-bold">Guardar datos</button>
         {msg && <span className="ml-3 text-xs">{msg}</span>}
       </div>

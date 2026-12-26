@@ -16,7 +16,7 @@ La sincronización con la planilla mezcla (no pisa) estas claves.
 """
 import re
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -26,7 +26,7 @@ from planilla_canto import MESES
 router = APIRouter()
 
 CAMPOS_EDITABLES = ("nivel", "tesitura_grave", "tesitura_aguda", "objetivos", "modalidad",
-                    "repertorio", "rutina", "notas")
+                    "repertorio", "rutina", "notas", "pausa_hasta")
 ESTADOS_TEMA = ("nuevo", "en_proceso", "listo")
 MAX_LISTA = 60
 
@@ -70,6 +70,11 @@ def limpiar_cambios(body: dict) -> dict:
                 t["estado"] = t["estado"] if t["estado"] in ESTADOS_TEMA else "nuevo"
         elif c == "rutina":
             out[c] = _limpiar_lista(v, ("nombre", "patron", "desde", "hasta", "tempo", "vocal"))
+        elif c == "pausa_hasta":  # vacaciones: la planilla no le genera clases antes de ese día
+            try:
+                out[c] = date.fromisoformat(str(v).strip()).isoformat() if str(v or "").strip() else ""
+            except ValueError:
+                raise HTTPException(status_code=400, detail="La fecha de regreso no es válida.")
         else:
             out[c] = str(v or "").strip()[:1500]
     return out
